@@ -27,10 +27,13 @@ type Source interface {
 
 // Engine holds the plugin's process-wide state.
 type Engine struct {
-	perm    [1024]int32 // DAT_1000d8e4, shuffled once at load (FUN_10008300)
-	dither  *rng.Rand   // DAT_1000a370, never reseeded
-	PlasmaN int32       // DAT_1000a1d8: 64 for previews, 256 for the final render
-	src     Source      // set by Render
+	perm          [1024]int32 // DAT_1000d8e4, shuffled once at load (FUN_10008300)
+	dither        *rng.Rand   // DAT_1000a370, never reseeded
+	PlasmaN       int32       // DAT_1000a1d8: 64 for previews, 256 for the final render
+	src           Source      // set by Render
+	FractalPlasma bool
+	ContinuousSrc ContinuousSource
+	fractalLevel  int
 
 	// Workers is how many goroutines evaluate a strip's pixels: 0 picks
 	// GOMAXPROCS for strips of 65536 pixels or more and 1 below that.
@@ -269,6 +272,14 @@ func evalDither(e *Engine, n *Node, _ *Ctx) {
 // imageLeaf mirrors FUN_10004430 ("phtshp"): the source pixel at
 // (ix, iy), mirror-tiled, as an RGBA image value.
 func (e *Engine) imageLeaf(typ int, d Dims) *Node {
+	if e.ContinuousSrc != nil {
+		n := e.build(typ, nil, func(e *Engine, n *Node, c *Ctx) {
+			r, g, b := e.ContinuousSrc.RGBAtUV(c.U, c.V)
+			n.Val = Value{D: [4]float64{r, g, b, 1}}
+		}, "phtshp", d)
+		n.Flags = DepCoord
+		return n
+	}
 	n := e.build(typ, nil, func(e *Engine, n *Node, c *Ctx) {
 		r, g, b := e.srcPixel(c.IX, c.IY)
 		n.Val = Value{D: [4]float64{float64(r) * inv255, float64(g) * inv255, float64(b) * inv255, 1}}
@@ -279,6 +290,14 @@ func (e *Engine) imageLeaf(typ int, d Dims) *Node {
 
 // lumaLeaf mirrors FUN_10004590 ("vphtshp"): source luminance.
 func (e *Engine) lumaLeaf(typ int, d Dims) *Node {
+	if e.ContinuousSrc != nil {
+		n := e.build(typ, nil, func(e *Engine, n *Node, c *Ctx) {
+			r, g, b := e.ContinuousSrc.RGBAtUV(c.U, c.V)
+			n.Val.D[0] = 0.299*r + 0.587*g + 0.114*b
+		}, "vphtshp", d)
+		n.Flags = DepCoord
+		return n
+	}
 	n := e.build(typ, nil, func(e *Engine, n *Node, c *Ctx) {
 		r, g, b := e.srcPixel(c.IX, c.IY)
 		n.Val.D[0] = float64(float64(r)*lumR) + float64(float64(g)*lumG) + float64(float64(b)*lumB)

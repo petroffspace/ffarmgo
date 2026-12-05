@@ -1,0 +1,715 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Filter Farm Zoom</title>
+<style>
+:root {
+  --bg: #f4f2ee; --panel: #ffffff; --ink: #1f1d1a; --muted: #6d675f; --line: #ddd8cf;
+  --accent: #2f6f5e; --accent-ink: #ffffff; --dislike: #b5452f; --sel: #c98a1b;
+  --shadow: 0 1px 2px rgba(0,0,0,.06), 0 4px 14px rgba(0,0,0,.05);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #171715; --panel: #22211f; --ink: #ece8e1; --muted: #9c968c; --line: #37352f;
+    --accent: #5fb39a; --accent-ink: #0e1a16; --dislike: #e0775f; --sel: #e7b04a;
+    --shadow: 0 1px 2px rgba(0,0,0,.4);
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+body.drop { outline: 3px dashed var(--accent); outline-offset: -6px; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
+  padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+h1 { font-size: 17px; margin: 0 8px 0 0; letter-spacing: .02em; }
+.group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+button, .btn, select, input[type=number] {
+  font: inherit; color: var(--ink); background: var(--panel);
+  border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px;
+}
+button, .btn, select { cursor: pointer; display: inline-flex; align-items: center; gap: 5px; text-decoration: none; }
+button:hover:not(:disabled), .btn:hover { border-color: var(--muted); }
+button:disabled { opacity: .45; cursor: default; }
+button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+button.active { background: var(--sel); color: #191205; border-color: var(--sel); font-weight: 600; }
+input[type=file] { display: none; }
+input[type=number] { width: 76px; padding: 5px 7px; font-variant-numeric: tabular-nums; }
+.spacer { flex: 1; }
+
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 14px;
+  padding: 14px 16px 24px; max-width: 1520px; margin: 0 auto; align-items: start; }
+@media (max-width: 980px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: var(--shadow); padding: 12px 14px; }
+.stage-card { display: flex; flex-direction: column; gap: 10px; }
+
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.readout { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted);
+  font-variant-numeric: tabular-nums; }
+.readout b { color: var(--ink); font-weight: 600; }
+
+.viewport-wrap { position: relative; background: repeating-conic-gradient(var(--line) 0 25%, transparent 0 50%) 0 0/16px 16px;
+  border: 1px solid var(--line); border-radius: 8px; overflow: hidden;
+  display: flex; align-items: center; justify-content: center; min-height: 360px; max-height: 74vh;
+  user-select: none; touch-action: none; cursor: crosshair; }
+.viewport-wrap.space-pan { cursor: grab; }
+.viewport-wrap.panning { cursor: grabbing; }
+.viewport-wrap img { display: block; max-width: 100%; max-height: 74vh; width: auto; height: auto;
+  transform-origin: center center; will-change: transform; pointer-events: none; }
+.box-rect { position: absolute; border: 2px solid var(--sel); background: rgba(201,138,27,.18);
+  pointer-events: none; }
+.render-pill { position: absolute; top: 8px; right: 8px; background: rgba(0,0,0,.68); color: #fff;
+  font-size: 11px; padding: 3px 8px; border-radius: 999px; pointer-events: none; }
+
+.jump { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 12px; color: var(--muted); }
+.jump label { display: inline-flex; align-items: center; gap: 4px; }
+.jump input[type=text] { width: 112px; font: inherit; color: var(--ink); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 5px; padding: 4px 7px; font-variant-numeric: tabular-nums; }
+
+.side { display: flex; flex-direction: column; gap: 12px; }
+.side h2 { font-size: 14px; margin: 0 0 8px; }
+.kv { font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+.kv b { color: var(--ink); }
+.badges { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.badge { font-size: 11px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.badge.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.expr { margin-top: 8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px;
+  color: var(--muted); background: var(--bg); padding: 6px 8px; border-radius: 6px; overflow-wrap: anywhere; }
+
+.tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px; }
+.tabs button.tab-on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+
+.src-preview { width: 100%; height: 110px; border-radius: 7px; border: 1px solid var(--line);
+  object-fit: cover; display: block; margin-bottom: 10px; background: var(--bg); }
+
+.field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; font-size: 12px; color: var(--muted); }
+.field-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.field input[type=range] { width: 100%; accent-color: var(--accent); }
+
+.swatches { display: grid; grid-template-columns: repeat(9, 1fr); gap: 5px; margin-top: 4px; }
+.swatch { height: 26px; border-radius: 6px; border: 2px solid var(--line); cursor: pointer; padding: 0; position: relative; }
+.swatch.on { border-color: var(--ink); box-shadow: inset 0 0 0 2px var(--panel); }
+.swatch:not(.on) { opacity: .28; }
+
+.hint { font-size: 12px; color: var(--muted); margin: 4px 0 0; line-height: 1.45; }
+#toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--dislike);
+  color: #fff; padding: 8px 14px; border-radius: 6px; display: none; z-index: 99; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Filter Farm Zoom</h1>
+  <div class="group">
+    <label class="btn primary">Upload .gdo / .gds<input type="file" id="uploadFilter" accept=".gdo,.gds"></label>
+    <label id="cellWrap" hidden>Cell <select id="cellSel"></select></label>
+  </div>
+  <div class="group">
+    <label>Output
+      <select id="sizePreset">
+        <option value="640x480">640×480</option>
+        <option value="800x600" selected>800×600</option>
+        <option value="1024x768">1024×768</option>
+        <option value="1024x1024">1024×1024</option>
+        <option value="1280x720">1280×720</option>
+        <option value="1920x1080">1920×1080</option>
+        <option value="3840x2160">3840×2160 (4K)</option>
+        <option value="custom">Custom</option>
+      </select>
+    </label>
+    <span id="customSize" class="group" hidden>
+      <input type="number" id="outW" min="64" max="4096" value="800" aria-label="Width">×
+      <input type="number" id="outH" min="64" max="4096" value="600" aria-label="Height">
+      <button id="applySize">Apply</button>
+    </span>
+  </div>
+  <div class="spacer"></div>
+  <a class="btn" id="downloadBtn" href="/api/render.png?cx=0.5&cy=0.5&zoom=1&w=800&h=600&download=1">Download PNG</a>
+</header>
+
+<div class="layout">
+  <section class="card stage-card">
+    <div class="toolbar">
+      <button id="zoomIn" title="Zoom in 2× (+)">Zoom In 2×</button>
+      <button id="zoomOut" title="Zoom out 2× (-)">Zoom Out 2×</button>
+      <button id="backBtn" disabled>Back</button>
+      <button id="fwdBtn" disabled>Forward</button>
+      <button id="resetBtn" title="Reset to 1× (R)">Reset 1×</button>
+      <div class="spacer"></div>
+      <div class="readout" id="readout"></div>
+    </div>
+
+    <div class="viewport-wrap" id="stage" title="Drag: select area to zoom · Space+drag: pan · Click: zoom in 2× · Shift/Right-click: zoom out 2× · Wheel: zoom">
+      <img id="viewImg" alt="Filtered fractal zoom render">
+      <div class="box-rect" id="boxRect" hidden></div>
+      <div class="render-pill" id="renderPill" hidden>Rendering…</div>
+    </div>
+
+    <form class="jump" id="jumpForm">
+      <label>Center U <input type="text" id="inCX" value="0.5" spellcheck="false"></label>
+      <label>Center V <input type="text" id="inCY" value="0.5" spellcheck="false"></label>
+      <label>Zoom <input type="text" id="inZoom" value="1" spellcheck="false"></label>
+      <button type="submit">Go</button>
+      <span class="hint">Drag = select area to zoom · Space+drag = pan · Click = 2× in · Shift/Right-click = 2× out · Wheel = zoom</span>
+    </form>
+  </section>
+
+  <aside class="side">
+    <section class="card">
+      <h2>Filter (.gdo)</h2>
+      <div class="kv" id="filterMeta"></div>
+      <div class="badges" id="filterBadges"></div>
+      <div class="expr" id="filterExpr"></div>
+    </section>
+
+    <section class="card">
+      <h2>Source</h2>
+      <img class="src-preview" id="srcPreview" alt="Source preview">
+      <div class="tabs">
+        <button id="tabGrad" class="tab-on" type="button">Gradient (Lossless)</button>
+        <button id="tabImg" type="button">Image</button>
+      </div>
+
+      <div id="gradPanel">
+        <div class="field">
+          <div class="field-row">
+            <span>Style</span>
+            <label><input type="checkbox" id="randStyle" checked> Randomize style</label>
+          </div>
+          <select id="gradStyle">
+            <option value="linear">Linear</option>
+            <option value="radial">Radial</option>
+            <option value="angle">Angle</option>
+            <option value="reflected">Reflected</option>
+            <option value="diamond">Diamond</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <div class="field-row">
+            <span>Palette (7 colors + black/white)</span>
+            <span id="seedTag"></span>
+          </div>
+          <div class="swatches" id="swatches"></div>
+        </div>
+
+        <div class="field">
+          <div class="field-row"><span>Angle</span><span id="angleVal">0°</span></div>
+          <input type="range" id="angleRange" min="0" max="360" step="1" value="0">
+        </div>
+
+        <div class="field">
+          <div class="field-row"><span>Scale</span><span id="scaleVal">1.00</span></div>
+          <input type="range" id="scaleRange" min="0.25" max="2.5" step="0.05" value="1">
+        </div>
+
+        <button id="randGradBtn" class="primary" style="width:100%; justify-content:center;" type="button">Randomize Gradient</button>
+        <p class="hint">Procedural gradients evaluate analytically at any zoom depth with zero pixelation.</p>
+      </div>
+
+      <div id="imgPanel" hidden>
+        <label class="btn primary" style="width:100%; justify-content:center; margin-bottom:8px;">
+          Upload Source Image<input type="file" id="uploadImage" accept="image/*">
+        </label>
+        <div class="kv" id="imgMeta">No image uploaded yet.</div>
+        <p class="hint">Uploaded images use mirror-tiled bilinear sampling; procedural operators stay crisp at all zoom levels.</p>
+      </div>
+    </section>
+  </aside>
+</div>
+
+<div id="toast"></div>
+<script>
+const $ = (s) => document.querySelector(s);
+
+const state = {
+  cx: 0.5,
+  cy: 0.5,
+  zoom: 1,
+  w: 800,
+  h: 600,
+  rev: 0,
+  level: 8,
+  ms: 0,
+  spaceDown: false,
+  history: [],
+  histIdx: -1,
+  server: null,
+  activeColors: new Set(),
+  abort: null,
+  objURL: null,
+  wheelTimer: null,
+};
+
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.style.display = 'block';
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => { t.style.display = 'none'; }, 4500);
+}
+
+function fmtZoom(z) {
+  if (z >= 1e6) return z.toExponential(2) + '×';
+  if (z >= 100) return Math.round(z).toLocaleString() + '×';
+  if (z >= 10) return z.toFixed(1) + '×';
+  return z.toFixed(2) + '×';
+}
+
+function pushView(cx, cy, zoom, recordHistory = true) {
+  zoom = Math.max(0.25, Math.min(1e12, zoom));
+  if (recordHistory) {
+    state.history = state.history.slice(0, state.histIdx + 1);
+    state.history.push({ cx: state.cx, cy: state.cy, zoom: state.zoom });
+    if (state.history.length > 80) state.history.shift();
+    state.histIdx = state.history.length - 1;
+  }
+  state.cx = cx;
+  state.cy = cy;
+  state.zoom = zoom;
+  updateNavUI();
+  renderView();
+}
+
+function updateNavUI() {
+  $('#backBtn').disabled = state.histIdx < 0;
+  $('#fwdBtn').disabled = state.histIdx >= state.history.length - 1;
+  $('#inCX').value = state.cx.toPrecision(8).replace(/\.?0+$/, '');
+  $('#inCY').value = state.cy.toPrecision(8).replace(/\.?0+$/, '');
+  $('#inZoom').value = state.zoom >= 1e5 ? state.zoom.toExponential(3) : String(Number(state.zoom.toPrecision(7)));
+  $('#readout').innerHTML =
+    `<span>Zoom <b>${fmtZoom(state.zoom)}</b></span>` +
+    `<span>Center <b>(${state.cx.toFixed(6)}, ${state.cy.toFixed(6)})</b></span>` +
+    `<span>Plasma <b>L=${state.level}</b></span>` +
+    `<span>Render <b>${state.ms.toFixed(1)} ms</b></span>`;
+  $('#downloadBtn').href = renderURL(true);
+}
+
+function renderURL(download = false) {
+  const p = new URLSearchParams({
+    cx: String(state.cx),
+    cy: String(state.cy),
+    zoom: String(state.zoom),
+    w: String(state.w),
+    h: String(state.h),
+    r: String(state.rev),
+  });
+  if (download) p.set('download', '1');
+  return '/api/render.png?' + p.toString();
+}
+
+async function renderView() {
+  if (state.abort) state.abort.abort();
+  const ac = new AbortController();
+  state.abort = ac;
+  $('#renderPill').hidden = false;
+  try {
+    const resp = await fetch(renderURL(false), { signal: ac.signal });
+    if (!resp.ok) {
+      toast((await resp.text()).trim() || resp.statusText);
+      return;
+    }
+    const lvl = parseInt(resp.headers.get('X-Fractal-Level') || '8', 10);
+    const ms = parseFloat(resp.headers.get('X-Render-Ms') || '0');
+    const blob = await resp.blob();
+    if (ac.signal.aborted) return;
+    const url = URL.createObjectURL(blob);
+    const img = $('#viewImg');
+    img.style.transform = '';
+    if (state.objURL) URL.revokeObjectURL(state.objURL);
+    state.objURL = url;
+    img.src = url;
+    state.level = isNaN(lvl) ? state.level : lvl;
+    state.ms = isNaN(ms) ? 0 : ms;
+    updateNavUI();
+  } catch (err) {
+    if (err.name !== 'AbortError') toast(err.message);
+  } finally {
+    if (state.abort === ac) $('#renderPill').hidden = true;
+  }
+}
+
+function applyServerState(s, rerender = true) {
+  state.server = s;
+  state.rev = s.rev;
+
+  $('#filterMeta').innerHTML =
+    `<span>File: <b>${esc(s.filterName)}</b></span>` +
+    `<span>Seed: <code>${esc(s.seed)}</code> · Root: <b>${esc(s.summary.rootName)}</b></span>`;
+
+  const badges = [
+    ['Plasma', s.summary.hasPlasma],
+    ['Noise', s.summary.hasNoise],
+    ['Warp', s.summary.hasWarp],
+    ['Source', s.summary.hasSource],
+    ['Dither', s.summary.hasDither],
+  ];
+  $('#filterBadges').innerHTML = badges
+    .map(([name, on]) => `<span class="badge ${on ? 'on' : ''}">${name}</span>`)
+    .join('');
+  $('#filterExpr').textContent = s.summary.expr || '';
+
+  const cellWrap = $('#cellWrap');
+  if (s.isSession && s.cells) {
+    cellWrap.hidden = false;
+    const sel = $('#cellSel');
+    sel.innerHTML = s.cells.map(c => `<option value="${c.index}">Cell ${c.index} (${c.seed})</option>`).join('');
+    sel.value = String(s.cell);
+  } else {
+    cellWrap.hidden = true;
+  }
+
+  const isGrad = s.sourceMode === 'gradient';
+  $('#tabGrad').classList.toggle('tab-on', isGrad);
+  $('#tabImg').classList.toggle('tab-on', !isGrad);
+  $('#gradPanel').hidden = !isGrad;
+  $('#imgPanel').hidden = isGrad;
+
+  if (s.imageName) {
+    $('#imgMeta').innerHTML = `Loaded: <b>${esc(s.imageName)}</b> (${s.imageW}×${s.imageH})`;
+  }
+
+  const g = s.gradient;
+  $('#gradStyle').value = g.style;
+  $('#seedTag').textContent = 'seed ' + g.seed;
+  const deg = Math.round(((g.angle * 180 / Math.PI) % 360 + 360) % 360);
+  $('#angleRange').value = String(deg);
+  $('#angleVal').textContent = deg + '°';
+  $('#scaleRange').value = String(Number(g.scale.toFixed(2)));
+  $('#scaleVal').textContent = Number(g.scale).toFixed(2);
+
+  state.activeColors = new Set(g.colors && g.colors.length ? g.colors : s.palette.map(c => c.name));
+  renderSwatches(s.palette);
+
+  $('#srcPreview').src = '/api/source/preview.png?r=' + s.rev;
+  if (rerender) renderView();
+}
+
+function renderSwatches(palette) {
+  const wrap = $('#swatches');
+  wrap.innerHTML = '';
+  for (const c of palette) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'swatch' + (state.activeColors.has(c.name) ? ' on' : '');
+    b.style.background = c.hex;
+    b.title = c.name;
+    b.onclick = () => {
+      if (state.activeColors.has(c.name)) {
+        if (state.activeColors.size <= 2) {
+          toast('Keep at least 2 colors selected');
+          return;
+        }
+        state.activeColors.delete(c.name);
+      } else {
+        state.activeColors.add(c.name);
+      }
+      updateGradient({ colors: Array.from(state.activeColors), style: $('#randStyle').checked ? 'random' : $('#gradStyle').value });
+    };
+    wrap.appendChild(b);
+  }
+}
+
+async function postJSON(url, body) {
+  const r = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) { toast((await r.text()).trim() || r.statusText); return; }
+  applyServerState(await r.json());
+}
+
+function updateGradient(payload) {
+  return postJSON('/api/source/gradient', payload);
+}
+
+async function uploadFile(url, file) {
+  if (!file) return;
+  const fd = new FormData();
+  fd.append('file', file);
+  const r = await fetch(url, { method: 'POST', body: fd });
+  if (!r.ok) { toast((await r.text()).trim() || r.statusText); return; }
+  applyServerState(await r.json());
+}
+
+// Viewport pointer interactions
+const stage = $('#stage');
+const viewImg = $('#viewImg');
+const boxRect = $('#boxRect');
+let drag = null;
+
+function imgCoords(clientX, clientY) {
+  const rect = viewImg.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  const nx = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+  const ny = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+  return { rect, nx, ny };
+}
+
+stage.oncontextmenu = (e) => e.preventDefault();
+
+function resetDrag() {
+  drag = null;
+  stage.classList.remove('panning');
+  boxRect.hidden = true;
+  viewImg.style.transform = '';
+}
+
+stage.onpointerdown = (e) => {
+  if (e.button !== 0 && e.button !== 2) return;
+  const coords = imgCoords(e.clientX, e.clientY);
+  if (!coords) return;
+  stage.setPointerCapture(e.pointerId);
+  const mode = (e.button === 0 && state.spaceDown) ? 'pan' : (e.button === 0 ? 'select' : 'click');
+  if (mode === 'pan') stage.classList.add('panning');
+  drag = {
+    id: e.pointerId,
+    button: e.button,
+    shift: e.shiftKey,
+    mode,
+    startX: e.clientX,
+    startY: e.clientY,
+    curX: e.clientX,
+    curY: e.clientY,
+    moved: false,
+    rect: coords.rect,
+  };
+};
+
+stage.onpointermove = (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const dx = e.clientX - drag.startX;
+  const dy = e.clientY - drag.startY;
+  if (!drag.moved && Math.hypot(dx, dy) > 5) {
+    drag.moved = true;
+  }
+  if (!drag.moved) return;
+  drag.curX = e.clientX;
+  drag.curY = e.clientY;
+
+  if (drag.mode === 'select') {
+    const clampX = (x) => Math.max(drag.rect.left, Math.min(drag.rect.right, x));
+    const clampY = (y) => Math.max(drag.rect.top, Math.min(drag.rect.bottom, y));
+    const sx = clampX(drag.startX), sy = clampY(drag.startY);
+    const cx = clampX(drag.curX), cy = clampY(drag.curY);
+    const srect = stage.getBoundingClientRect();
+    const x0 = Math.min(sx, cx) - srect.left;
+    const y0 = Math.min(sy, cy) - srect.top;
+    const w = Math.abs(cx - sx);
+    const h = Math.abs(cy - sy);
+    boxRect.hidden = false;
+    boxRect.style.left = x0 + 'px';
+    boxRect.style.top = y0 + 'px';
+    boxRect.style.width = w + 'px';
+    boxRect.style.height = h + 'px';
+  } else if (drag.mode === 'pan') {
+    viewImg.style.transform = `translate(${dx}px, ${dy}px)`;
+  }
+};
+
+stage.onpointerup = (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const d = drag;
+  drag = null;
+  stage.classList.remove('panning');
+  boxRect.hidden = true;
+
+  const span = 1 / state.zoom;
+  if (!d.moved) {
+    if (d.mode === 'pan') {
+      viewImg.style.transform = '';
+      return;
+    }
+    const coords = imgCoords(e.clientX, e.clientY);
+    if (!coords) return;
+    const u = state.cx + (coords.nx - 0.5) * span;
+    const v = state.cy + (coords.ny - 0.5) * span;
+    const factor = (d.button === 2 || d.shift) ? 0.5 : 2.0;
+    pushView(u, v, state.zoom * factor);
+    return;
+  }
+
+  if (d.mode === 'select') {
+    const p0 = imgCoords(d.startX, d.startY);
+    const p1 = imgCoords(d.curX, d.curY);
+    if (!p0 || !p1) return;
+    const nx0 = Math.min(p0.nx, p1.nx), nx1 = Math.max(p0.nx, p1.nx);
+    const ny0 = Math.min(p0.ny, p1.ny), ny1 = Math.max(p0.ny, p1.ny);
+    const frac = Math.max(nx1 - nx0, ny1 - ny0);
+    if (frac < 0.01) return;
+    const cx = state.cx + ((nx0 + nx1) * 0.5 - 0.5) * span;
+    const cy = state.cy + ((ny0 + ny1) * 0.5 - 0.5) * span;
+    pushView(cx, cy, state.zoom / frac);
+    return;
+  }
+
+  if (d.mode === 'pan') {
+    const dx = d.curX - d.startX;
+    const dy = d.curY - d.startY;
+    const du = -(dx / d.rect.width) * span;
+    const dv = -(dy / d.rect.height) * span;
+    pushView(state.cx + du, state.cy + dv, state.zoom);
+  }
+};
+
+stage.onpointercancel = (e) => {
+  if (drag && e.pointerId === drag.id) resetDrag();
+};
+
+stage.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const coords = imgCoords(e.clientX, e.clientY);
+  if (!coords) return;
+  const factor = e.deltaY < 0 ? 1.35 : 1 / 1.35;
+  const oldSpan = 1 / state.zoom;
+  const uCursor = state.cx + (coords.nx - 0.5) * oldSpan;
+  const vCursor = state.cy + (coords.ny - 0.5) * oldSpan;
+  const newZoom = Math.max(0.25, Math.min(1e12, state.zoom * factor));
+  const newSpan = 1 / newZoom;
+  state.cx = uCursor - (coords.nx - 0.5) * newSpan;
+  state.cy = vCursor - (coords.ny - 0.5) * newSpan;
+  state.zoom = newZoom;
+  updateNavUI();
+  clearTimeout(state.wheelTimer);
+  state.wheelTimer = setTimeout(() => renderView(), 90);
+}, { passive: false });
+
+// Toolbar & keyboard
+$('#zoomIn').onclick = () => pushView(state.cx, state.cy, state.zoom * 2);
+$('#zoomOut').onclick = () => pushView(state.cx, state.cy, state.zoom * 0.5);
+$('#resetBtn').onclick = () => pushView(0.5, 0.5, 1);
+$('#backBtn').onclick = () => {
+  if (state.histIdx < 0) return;
+  const prev = state.history[state.histIdx--];
+  state.cx = prev.cx; state.cy = prev.cy; state.zoom = prev.zoom;
+  updateNavUI(); renderView();
+};
+$('#fwdBtn').onclick = () => {
+  if (state.histIdx >= state.history.length - 1) return;
+  const next = state.history[++state.histIdx];
+  state.cx = next.cx; state.cy = next.cy; state.zoom = next.zoom;
+  updateNavUI(); renderView();
+};
+$('#jumpForm').onsubmit = (e) => {
+  e.preventDefault();
+  const cx = parseFloat($('#inCX').value);
+  const cy = parseFloat($('#inCY').value);
+  const z = parseFloat($('#inZoom').value);
+  if (isNaN(cx) || isNaN(cy) || isNaN(z) || z <= 0) {
+    toast('Enter valid numbers for Center U, Center V, and Zoom');
+    return;
+  }
+  pushView(cx, cy, z);
+};
+
+// Output size controls
+$('#sizePreset').onchange = () => {
+  const v = $('#sizePreset').value;
+  if (v === 'custom') {
+    $('#customSize').hidden = false;
+    return;
+  }
+  $('#customSize').hidden = true;
+  const [w, h] = v.split('x').map(Number);
+  state.w = w; state.h = h;
+  $('#outW').value = w; $('#outH').value = h;
+  updateNavUI(); renderView();
+};
+$('#applySize').onclick = () => {
+  const w = Math.max(64, Math.min(4096, parseInt($('#outW').value, 10) || 800));
+  const h = Math.max(64, Math.min(4096, parseInt($('#outH').value, 10) || 600));
+  state.w = w; state.h = h;
+  updateNavUI(); renderView();
+};
+
+// Uploads & drag-drop
+$('#uploadFilter').onchange = (e) => {
+  uploadFile('/api/filter', e.target.files[0]);
+  e.target.value = '';
+};
+$('#uploadImage').onchange = (e) => {
+  uploadFile('/api/source/image', e.target.files[0]);
+  e.target.value = '';
+};
+$('#cellSel').onchange = () => postJSON('/api/cell', { cell: +$('#cellSel').value });
+
+document.ondragover = (e) => { e.preventDefault(); document.body.classList.add('drop'); };
+document.ondragleave = (e) => { if (e.target === document.documentElement) document.body.classList.remove('drop'); };
+document.ondrop = (e) => {
+  e.preventDefault();
+  document.body.classList.remove('drop');
+  const f = e.dataTransfer.files[0];
+  if (!f) return;
+  const low = f.name.toLowerCase();
+  if (low.endsWith('.gdo') || low.endsWith('.gds')) uploadFile('/api/filter', f);
+  else uploadFile('/api/source/image', f);
+};
+
+// Source tabs & gradient controls
+$('#tabGrad').onclick = () => postJSON('/api/source/mode', { mode: 'gradient' });
+$('#tabImg').onclick = () => {
+  if (state.server && state.server.imageName) postJSON('/api/source/mode', { mode: 'image' });
+  else {
+    $('#tabGrad').classList.remove('tab-on');
+    $('#tabImg').classList.add('tab-on');
+    $('#gradPanel').hidden = true;
+    $('#imgPanel').hidden = false;
+  }
+};
+$('#gradStyle').onchange = () => updateGradient({ style: $('#gradStyle').value });
+$('#angleRange').oninput = () => { $('#angleVal').textContent = $('#angleRange').value + '°'; };
+$('#angleRange').onchange = () => updateGradient({ angleDeg: +$('#angleRange').value });
+$('#scaleRange').oninput = () => { $('#scaleVal').textContent = Number($('#scaleRange').value).toFixed(2); };
+$('#scaleRange').onchange = () => updateGradient({ scale: +$('#scaleRange').value });
+$('#randGradBtn').onclick = () => updateGradient({
+  randomize: true,
+  style: $('#randStyle').checked ? 'random' : $('#gradStyle').value,
+  colors: Array.from(state.activeColors),
+});
+
+window.addEventListener('keydown', (e) => {
+  if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
+  if (e.code === 'Space') {
+    e.preventDefault();
+    state.spaceDown = true;
+    stage.classList.add('space-pan');
+    return;
+  }
+  if (e.key === 'Escape' && drag) {
+    resetDrag();
+    return;
+  }
+  if (e.key === '+' || e.key === '=') pushView(state.cx, state.cy, state.zoom * 2);
+  else if (e.key === '-') pushView(state.cx, state.cy, state.zoom * 0.5);
+  else if (e.key === 'r' || e.key === 'R') pushView(0.5, 0.5, 1);
+});
+
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'Space') {
+    state.spaceDown = false;
+    stage.classList.remove('space-pan');
+  }
+});
+
+window.addEventListener('blur', () => {
+  state.spaceDown = false;
+  stage.classList.remove('space-pan');
+  if (drag) resetDrag();
+});
+
+function esc(s) {
+  return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
+(async function init() {
+  const r = await fetch('/api/state');
+  if (!r.ok) { toast('Failed to load initial state'); return; }
+  applyServerState(await r.json(), true);
+})();
+</script>
+</body>
+</html>

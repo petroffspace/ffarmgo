@@ -230,6 +230,7 @@ type stripPass struct {
 	w, h     int32
 	root     *Node
 	rootType int
+	vp       Viewport
 }
 
 func (p *stripPass) maskAt(x, y int32) byte {
@@ -263,8 +264,13 @@ func (p *stripPass) rows(g *rng.Rand, ctx *Ctx, ya, yb int32, k int) bool {
 				}
 			}
 			ctx.IX, ctx.IY = x, y
-			ctx.U = float64(x) / float64(p.w) // FUN_10005410
-			ctx.V = float64(y) / float64(p.h)
+			if p.vp.DU != 0 && p.vp.DV != 0 {
+				ctx.U = p.vp.U0 + (float64(x)/float64(p.w))*p.vp.DU
+				ctx.V = p.vp.V0 + (float64(y)/float64(p.h))*p.vp.DV
+			} else {
+				ctx.U = float64(x) / float64(p.w) // FUN_10005410
+				ctx.V = float64(y) / float64(p.h)
+			}
 			before := g.Draws()
 			e.eval(root, ctx)
 			if k >= 0 && g.Draws()-before != k {
@@ -347,7 +353,15 @@ func (e *Engine) renderParallel(p *stripPass, ctx *Ctx, n int) bool {
 	ws := make([]stripPass, n)
 	for i := range ws {
 		ws[i] = *p
-		ws[i].e = &Engine{perm: e.perm, PlasmaN: e.PlasmaN, src: e.src, Workers: 1}
+		ws[i].e = &Engine{
+			perm:          e.perm,
+			PlasmaN:       e.PlasmaN,
+			src:           e.src,
+			FractalPlasma: e.FractalPlasma,
+			ContinuousSrc: e.ContinuousSrc,
+			fractalLevel:  e.fractalLevel,
+			Workers:       1,
+		}
 		ws[i].root = cloneTree(p.root, map[*Node]*Node{})
 	}
 
@@ -393,8 +407,13 @@ func (e *Engine) renderParallel(p *stripPass, ctx *Ctx, n int) bool {
 	}
 	e.dither.Skip(uint64(before[p.h]) * uint64(k))
 	ctx.IX, ctx.IY = lastX, lastY
-	ctx.U = float64(lastX) / float64(p.w)
-	ctx.V = float64(lastY) / float64(p.h)
+	if p.vp.DU != 0 && p.vp.DV != 0 {
+		ctx.U = p.vp.U0 + (float64(lastX)/float64(p.w))*p.vp.DU
+		ctx.V = p.vp.V0 + (float64(lastY)/float64(p.h))*p.vp.DV
+	} else {
+		ctx.U = float64(lastX) / float64(p.w)
+		ctx.V = float64(lastY) / float64(p.h)
+	}
 	return true
 }
 
