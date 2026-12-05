@@ -216,3 +216,98 @@ func TestZoomPlanSyntheticPlasmaTreeAndConcurrency(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestColorizerModesAndPalettes(t *testing.T) {
+	t.Parallel()
+	f := loadRender(t)
+	src := RandomGradient(777, "radial", nil)
+	zp := NewZoomPlan(f, src)
+	vp := ViewportFromCenter(0.5, 0.5, 1)
+
+	for _, mode := range ColorizerModes {
+		for _, pal := range ColorPalettes {
+			spec := ColorizerSpec{
+				Mode:    mode,
+				Palette: pal,
+				Cycles:  3.0,
+				Phase:   0.15,
+				Relief:  1.2,
+			}
+			a, _ := zp.RenderColored(64, 48, vp, spec)
+			b, _ := zp.RenderColored(64, 48, vp, spec)
+			if !bytes.Equal(a.Pix, b.Pix) {
+				t.Fatalf("mode=%s pal=%s: non-deterministic output", mode, pal)
+			}
+			distinct := map[[3]byte]bool{}
+			for i := 0; i < len(a.Pix); i += 3 {
+				distinct[[3]byte(a.Pix[i:i+3])] = true
+			}
+			if len(distinct) < 8 {
+				t.Fatalf("mode=%s pal=%s: only %d distinct colors", mode, pal, len(distinct))
+			}
+			if mode == "none" {
+				break // palette has no effect when mode=="none"
+			}
+		}
+	}
+
+	// Verify parallel RenderColored (>= 65536 px) runs cleanly and matches deterministic replay.
+	bumpSpec := ColorizerSpec{Mode: "bump", Palette: "ultra", Cycles: 4, Phase: 0.1, Relief: 1.5}
+	p1, _ := zp.RenderColored(280, 260, vp, bumpSpec)
+	p2, _ := zp.RenderColored(280, 260, vp, bumpSpec)
+	if !bytes.Equal(p1.Pix, p2.Pix) {
+		t.Fatal("parallel bump RenderColored not deterministic")
+	}
+}
+
+func TestMandelbrotSourceKindsAndColorings(t *testing.T) {
+	t.Parallel()
+
+	for _, kind := range MandelbrotKinds {
+		for _, coloring := range MandelbrotColorings {
+			ms := DefaultMandelbrot()
+			ms.Kind = kind
+			ms.Coloring = coloring
+			ms.Palette = "electric"
+			if kind == "burningship" {
+				ms.CenterX, ms.CenterY, ms.Scale = -0.45, -0.5, 2.8
+			}
+
+			for _, u := range []float64{0.1, 0.35, 0.5, 0.72, 0.9} {
+				for _, v := range []float64{0.15, 0.5, 0.85} {
+					r, g, b := ms.RGBAtUV(u, v)
+					if math.IsNaN(r) || math.IsNaN(g) || math.IsNaN(b) || r < 0 || r > 1 || g < 0 || g > 1 || b < 0 || b > 1 {
+						t.Fatalf("kind=%s coloring=%s out-of-range (%v,%v,%v)", kind, coloring, r, g, b)
+					}
+				}
+			}
+
+			prev := ms.PreviewFrame(64, 48)
+			distinct := map[[3]byte]bool{}
+			for i := 0; i < len(prev.Pix); i += 3 {
+				distinct[[3]byte(prev.Pix[i:i+3])] = true
+			}
+			if len(distinct) < 8 {
+				t.Fatalf("kind=%s coloring=%s preview has only %d distinct colors", kind, coloring, len(distinct))
+			}
+		}
+	}
+
+	// Deep zoom through ZoomPlan with Mandelbrot source + cosine colorizer.
+	f := loadRender(t)
+	ms := DefaultMandelbrot()
+	ms.CenterX, ms.CenterY, ms.Scale = -0.743643887, 0.131825904, 0.004
+	zp := NewZoomPlan(f, ms)
+	vp := ViewportFromCenter(0.5, 0.5, 1e6)
+	fr, lvl := zp.RenderColored(64, 48, vp, ColorizerSpec{Mode: "cosine", Palette: "fire", Cycles: 4, Phase: 0.25, Relief: 1})
+	if lvl < 20 || len(fr.Pix) != 64*48*3 {
+		t.Fatalf("unexpected level=%d len=%d", lvl, len(fr.Pix))
+	}
+	distinct := map[[3]byte]bool{}
+	for i := 0; i < len(fr.Pix); i += 3 {
+		distinct[[3]byte(fr.Pix[i:i+3])] = true
+	}
+	if len(distinct) < 6 {
+		t.Fatalf("deep zoom mandelbrot render has only %d distinct colors", len(distinct))
+	}
+}

@@ -231,6 +231,7 @@ type stripPass struct {
 	root     *Node
 	rootType int
 	vp       Viewport
+	rawOut   []float64
 }
 
 func (p *stripPass) maskAt(x, y int32) byte {
@@ -284,6 +285,15 @@ func (p *stripPass) rows(g *rng.Rand, ctx *Ctx, ya, yb int32, k int) bool {
 			}
 			// FUN_10004060 would convert HSV here when the flag is set;
 			// no operator ever sets it.
+			if p.rawOut != nil && p.mask == nil {
+				idx := (int(y)*int(p.w) + int(x)) * 3
+				if imageOut && !isScalarType(p.rootType) {
+					p.rawOut[idx], p.rawOut[idx+1], p.rawOut[idx+2] = v.D[0], v.D[1], v.D[2]
+				} else {
+					p.rawOut[idx], p.rawOut[idx+1], p.rawOut[idx+2] = v.D[0], v.D[0], v.D[0]
+				}
+				continue
+			}
 			o := p.out.at(int(x)+p.x0, int(y)+p.y0)
 			s := src.at(int(x)+p.x0, int(y)+p.y0)
 			for c := src.Planes - 1; c >= src.Channels; c-- {

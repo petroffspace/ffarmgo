@@ -57,8 +57,10 @@ type zoomServer struct {
 	filterName string
 	session    *gdo.Session
 	cell       int
-	srcMode    string // "gradient" or "image"
+	srcMode    string // "gradient", "mandelbrot", or "image"
 	grad       farm.GradientSpec
+	mandel     farm.MandelbrotSpec
+	colorizer  farm.ColorizerSpec
 	imgFrame   *farm.Frame
 	imgName    string
 	plan       *farm.ZoomPlan
@@ -70,10 +72,12 @@ type zoomServer struct {
 func newZoomServer(gdoPath string, cell int) (*zoomServer, error) {
 	workers := max(2, runtime.GOMAXPROCS(0)/2)
 	s := &zoomServer{
-		srcMode: "gradient",
-		grad:    farm.RandomGradient(20261205, "random", nil),
-		sem:     make(chan struct{}, workers),
-		cell:    -1,
+		srcMode:   "gradient",
+		grad:      farm.RandomGradient(20261205, "random", nil),
+		mandel:    farm.DefaultMandelbrot(),
+		colorizer: farm.DefaultColorizer(),
+		sem:       make(chan struct{}, workers),
+		cell:      -1,
 	}
 	s.seedSeq.Store(time.Now().UnixNano())
 
@@ -104,8 +108,10 @@ func (s *zoomServer) routes() http.Handler {
 	m.HandleFunc("POST /api/filter", s.handleUploadFilter)
 	m.HandleFunc("POST /api/cell", s.handleSelectCell)
 	m.HandleFunc("POST /api/source/gradient", s.handleSetGradient)
+	m.HandleFunc("POST /api/source/mandelbrot", s.handleSetMandelbrot)
 	m.HandleFunc("POST /api/source/image", s.handleUploadImage)
 	m.HandleFunc("POST /api/source/mode", s.handleSetSourceMode)
+	m.HandleFunc("POST /api/colorizer", s.handleSetColorizer)
 	m.HandleFunc("GET /api/source/preview.png", s.handleSourcePreview)
 	m.HandleFunc("GET /api/render.png", s.handleRender)
 	return m
@@ -126,8 +132,13 @@ func (s *zoomServer) handleIndex(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *zoomServer) currentSourceLocked() farm.ContinuousSource {
-	if s.srcMode == "image" && s.imgFrame != nil {
-		return farm.BilinearFrameSource{Frame: s.imgFrame}
+	switch s.srcMode {
+	case "image":
+		if s.imgFrame != nil {
+			return farm.BilinearFrameSource{Frame: s.imgFrame}
+		}
+	case "mandelbrot":
+		return s.mandel
 	}
 	return s.grad
 }
@@ -195,35 +206,47 @@ type sessionCellInfo struct {
 }
 
 type stateResponse struct {
-	Rev        int                `json:"rev"`
-	FilterName string             `json:"filterName"`
-	Seed       string             `json:"seed"`
-	Summary    farm.FilterSummary `json:"summary"`
-	IsSession  bool               `json:"isSession"`
-	Cell       int                `json:"cell"`
-	Cells      []sessionCellInfo  `json:"cells,omitempty"`
-	SourceMode string             `json:"sourceMode"`
-	Gradient   farm.GradientSpec  `json:"gradient"`
-	Palette    []farm.NamedColor  `json:"palette"`
-	Styles     []string           `json:"styles"`
-	ImageName  string             `json:"imageName,omitempty"`
-	ImageW     int                `json:"imageW,omitempty"`
-	ImageH     int                `json:"imageH,omitempty"`
+	Rev                int                 `json:"rev"`
+	FilterName         string              `json:"filterName"`
+	Seed               string              `json:"seed"`
+	Summary            farm.FilterSummary  `json:"summary"`
+	IsSession          bool                `json:"isSession"`
+	Cell               int                 `json:"cell"`
+	Cells              []sessionCellInfo   `json:"cells,omitempty"`
+	SourceMode         string              `json:"sourceMode"`
+	Gradient           farm.GradientSpec   `json:"gradient"`
+	Mandelbrot         farm.MandelbrotSpec `json:"mandelbrot"`
+	Colorizer          farm.ColorizerSpec  `json:"colorizer"`
+	Palette            []farm.NamedColor   `json:"palette"`
+	Styles             []string            `json:"styles"`
+	ColorizerModes     []string            `json:"colorizerModes"`
+	ColorPalettes      []string            `json:"colorPalettes"`
+	MandelbrotKinds    []string            `json:"mandelbrotKinds"`
+	MandelbrotColoring []string            `json:"mandelbrotColorings"`
+	ImageName          string              `json:"imageName,omitempty"`
+	ImageW             int                 `json:"imageW,omitempty"`
+	ImageH             int                 `json:"imageH,omitempty"`
 }
 
 func (s *zoomServer) stateLocked() stateResponse {
 	resp := stateResponse{
-		Rev:        s.rev,
-		FilterName: s.filterName,
-		Seed:       fmt.Sprintf("%012X", s.filter.Context.RNG()),
-		Summary:    s.plan.Summary(),
-		IsSession:  s.session != nil,
-		Cell:       s.cell,
-		SourceMode: s.srcMode,
-		Gradient:   s.grad,
-		Palette:    farm.Palette,
-		Styles:     farm.GradientStyles,
-		ImageName:  s.imgName,
+		Rev:                s.rev,
+		FilterName:         s.filterName,
+		Seed:               fmt.Sprintf("%012X", s.filter.Context.RNG()),
+		Summary:            s.plan.Summary(),
+		IsSession:          s.session != nil,
+		Cell:               s.cell,
+		SourceMode:         s.srcMode,
+		Gradient:           s.grad,
+		Mandelbrot:         s.mandel,
+		Colorizer:          s.colorizer,
+		Palette:            farm.Palette,
+		Styles:             farm.GradientStyles,
+		ColorizerModes:     farm.ColorizerModes,
+		ColorPalettes:      farm.ColorPalettes,
+		MandelbrotKinds:    farm.MandelbrotKinds,
+		MandelbrotColoring: farm.MandelbrotColorings,
+		ImageName:          s.imgName,
 	}
 	if s.imgFrame != nil {
 		resp.ImageW = s.imgFrame.W
@@ -414,6 +437,8 @@ func (s *zoomServer) handleSetSourceMode(w http.ResponseWriter, r *http.Request)
 	switch req.Mode {
 	case "gradient":
 		s.srcMode = "gradient"
+	case "mandelbrot":
+		s.srcMode = "mandelbrot"
 	case "image":
 		if s.imgFrame == nil {
 			http.Error(w, "no image uploaded yet", http.StatusBadRequest)
@@ -421,10 +446,127 @@ func (s *zoomServer) handleSetSourceMode(w http.ResponseWriter, r *http.Request)
 		}
 		s.srcMode = "image"
 	default:
-		http.Error(w, "mode must be gradient or image", http.StatusBadRequest)
+		http.Error(w, "mode must be gradient, mandelbrot, or image", http.StatusBadRequest)
 		return
 	}
 	s.rebuildPlanLocked()
+	writeJSON(w, s.stateLocked())
+}
+
+func inSlice(list []string, val string) bool {
+	for _, x := range list {
+		if x == val {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *zoomServer) handleSetMandelbrot(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Kind     string   `json:"kind"`
+		Coloring string   `json:"coloring"`
+		Palette  string   `json:"palette"`
+		CenterX  *float64 `json:"cx"`
+		CenterY  *float64 `json:"cy"`
+		Scale    *float64 `json:"scale"`
+		JuliaRe  *float64 `json:"juliaRe"`
+		JuliaIm  *float64 `json:"juliaIm"`
+		MaxIter  *int     `json:"maxIter"`
+		Cycles   *float64 `json:"cycles"`
+		Phase    *float64 `json:"phase"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if inSlice(farm.MandelbrotKinds, req.Kind) {
+		s.mandel.Kind = req.Kind
+	}
+	if inSlice(farm.MandelbrotColorings, req.Coloring) {
+		s.mandel.Coloring = req.Coloring
+	}
+	if inSlice(farm.ColorPalettes, req.Palette) {
+		s.mandel.Palette = req.Palette
+	}
+	if req.CenterX != nil && !math.IsNaN(*req.CenterX) && !math.IsInf(*req.CenterX, 0) {
+		s.mandel.CenterX = *req.CenterX
+	}
+	if req.CenterY != nil && !math.IsNaN(*req.CenterY) && !math.IsInf(*req.CenterY, 0) {
+		s.mandel.CenterY = *req.CenterY
+	}
+	if req.Scale != nil && !math.IsNaN(*req.Scale) && !math.IsInf(*req.Scale, 0) {
+		s.mandel.Scale = clampRange(*req.Scale, 1e-13, 8.0)
+	}
+	if req.JuliaRe != nil && !math.IsNaN(*req.JuliaRe) && !math.IsInf(*req.JuliaRe, 0) {
+		s.mandel.JuliaRe = clampRange(*req.JuliaRe, -2.5, 2.5)
+	}
+	if req.JuliaIm != nil && !math.IsNaN(*req.JuliaIm) && !math.IsInf(*req.JuliaIm, 0) {
+		s.mandel.JuliaIm = clampRange(*req.JuliaIm, -2.5, 2.5)
+	}
+	if req.MaxIter != nil {
+		s.mandel.MaxIter = int(clampRange(float64(*req.MaxIter), 16, 1024))
+	}
+	if req.Cycles != nil && !math.IsNaN(*req.Cycles) && !math.IsInf(*req.Cycles, 0) {
+		s.mandel.Cycles = clampRange(*req.Cycles, 0.1, 20.0)
+	}
+	if req.Phase != nil && !math.IsNaN(*req.Phase) && !math.IsInf(*req.Phase, 0) {
+		s.mandel.Phase = *req.Phase
+	}
+
+	s.srcMode = "mandelbrot"
+	s.rebuildPlanLocked()
+	writeJSON(w, s.stateLocked())
+}
+
+func (s *zoomServer) handleSetColorizer(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Randomize bool     `json:"randomize"`
+		Mode      string   `json:"mode"`
+		Palette   string   `json:"palette"`
+		Cycles    *float64 `json:"cycles"`
+		Phase     *float64 `json:"phase"`
+		Relief    *float64 `json:"relief"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if req.Randomize {
+		seed := uint64(s.seedSeq.Add(0x9e3779b9))
+		activeModes := farm.ColorizerModes[1:]
+		s.colorizer.Mode = activeModes[int(seed%uint64(len(activeModes)))]
+		s.colorizer.Palette = farm.ColorPalettes[int((seed>>8)%uint64(len(farm.ColorPalettes)))]
+		s.colorizer.Cycles = 1.5 + float64((seed>>16)%35)*0.25
+		s.colorizer.Phase = float64((seed>>24)%100) / 100.0
+		s.colorizer.Relief = 0.8 + float64((seed>>32)%13)*0.1
+	} else {
+		if inSlice(farm.ColorizerModes, req.Mode) {
+			s.colorizer.Mode = req.Mode
+		}
+		if inSlice(farm.ColorPalettes, req.Palette) {
+			s.colorizer.Palette = req.Palette
+		}
+		if req.Cycles != nil && !math.IsNaN(*req.Cycles) && !math.IsInf(*req.Cycles, 0) {
+			s.colorizer.Cycles = clampRange(*req.Cycles, 0.25, 32.0)
+		}
+		if req.Phase != nil && !math.IsNaN(*req.Phase) && !math.IsInf(*req.Phase, 0) {
+			s.colorizer.Phase = *req.Phase
+		}
+		if req.Relief != nil && !math.IsNaN(*req.Relief) && !math.IsInf(*req.Relief, 0) {
+			s.colorizer.Relief = clampRange(*req.Relief, 0.0, 4.0)
+		}
+	}
+
+	s.rev++
 	writeJSON(w, s.stateLocked())
 }
 
@@ -433,25 +575,33 @@ func (s *zoomServer) handleSourcePreview(w http.ResponseWriter, _ *http.Request)
 	s.mu.RLock()
 	mode := s.srcMode
 	grad := s.grad
+	mandel := s.mandel
 	imgFrame := s.imgFrame
 	s.mu.RUnlock()
 
 	var frame *farm.Frame
-	if mode == "image" && imgFrame != nil {
-		src := farm.BilinearFrameSource{Frame: imgFrame}
-		frame = &farm.Frame{W: pw, H: ph, Planes: 3, Channels: 3, Pix: make([]byte, pw*ph*3)}
-		for y := 0; y < ph; y++ {
-			v := float64(y) / float64(ph)
-			for x := 0; x < pw; x++ {
-				u := float64(x) / float64(pw)
-				r, g, b := src.RGBAtUV(u, v)
-				i := (y*pw + x) * 3
-				frame.Pix[i] = uint8(clampRange(r, 0, 1)*255 + 0.5)
-				frame.Pix[i+1] = uint8(clampRange(g, 0, 1)*255 + 0.5)
-				frame.Pix[i+2] = uint8(clampRange(b, 0, 1)*255 + 0.5)
+	switch mode {
+	case "image":
+		if imgFrame != nil {
+			src := farm.BilinearFrameSource{Frame: imgFrame}
+			frame = &farm.Frame{W: pw, H: ph, Planes: 3, Channels: 3, Pix: make([]byte, pw*ph*3)}
+			for y := 0; y < ph; y++ {
+				v := float64(y) / float64(ph)
+				for x := 0; x < pw; x++ {
+					u := float64(x) / float64(pw)
+					r, g, b := src.RGBAtUV(u, v)
+					i := (y*pw + x) * 3
+					frame.Pix[i] = uint8(clampRange(r, 0, 1)*255 + 0.5)
+					frame.Pix[i+1] = uint8(clampRange(g, 0, 1)*255 + 0.5)
+					frame.Pix[i+2] = uint8(clampRange(b, 0, 1)*255 + 0.5)
+				}
 			}
+		} else {
+			frame = grad.PreviewFrame(pw, ph)
 		}
-	} else {
+	case "mandelbrot":
+		frame = mandel.PreviewFrame(pw, ph)
+	default:
 		frame = grad.PreviewFrame(pw, ph)
 	}
 
@@ -477,6 +627,7 @@ func (s *zoomServer) handleRender(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.RLock()
 	plan := s.plan
+	col := s.colorizer
 	s.mu.RUnlock()
 
 	select {
@@ -487,7 +638,7 @@ func (s *zoomServer) handleRender(w http.ResponseWriter, r *http.Request) {
 	}
 
 	start := time.Now()
-	frame, level := plan.Render(width, height, vp)
+	frame, level := plan.RenderColored(width, height, vp, col)
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, frame.Image()); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

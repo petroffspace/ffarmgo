@@ -124,6 +124,13 @@ func (zp *ZoomPlan) Summary() FilterSummary {
 // Render evaluates the filter at resolution w×h over viewport vp.
 // Safe for concurrent calls across different viewports and sizes.
 func (zp *ZoomPlan) Render(w, h int, vp Viewport) (*Frame, int) {
+	return zp.RenderColored(w, h, vp, ColorizerSpec{})
+}
+
+// RenderColored evaluates the filter at resolution w×h over viewport vp
+// and applies col to the continuous float64 output before 8-bit encoding.
+// Safe for concurrent calls across different viewports and sizes.
+func (zp *ZoomPlan) RenderColored(w, h int, vp Viewport, col ColorizerSpec) (*Frame, int) {
 	if w < 1 {
 		w = 1
 	}
@@ -145,29 +152,51 @@ func (zp *ZoomPlan) Render(w, h int, vp Viewport) (*Frame, int) {
 		fractalLevel:  level,
 	}
 	root := cloneTree(zp.root, map[*Node]*Node{})
-	out := &Frame{
-		W:        w,
-		H:        h,
-		Planes:   3,
-		Channels: 3,
-		Pix:      make([]byte, w*h*3),
+	ctx := &Ctx{Mask: DepPixel | DepCoord}
+
+	if col.Mode == "" || col.Mode == "none" {
+		out := &Frame{
+			W:        w,
+			H:        h,
+			Planes:   3,
+			Channels: 3,
+			Pix:      make([]byte, w*h*3),
+		}
+		p := &stripPass{
+			e:        eng,
+			src:      out,
+			out:      out,
+			w:        int32(w),
+			h:        int32(h),
+			root:     root,
+			rootType: zp.rootType,
+			vp:       vp,
+		}
+		if n := eng.workers(w * h); n > 1 && h > 1 && eng.renderParallel(p, ctx, n) {
+			return out, level
+		}
+		p.rows(eng.dither, ctx, 0, int32(h), -1)
+		return out, level
 	}
+
+	raw := make([]float64, w*h*3)
+	dummy := &Frame{W: w, H: h, Planes: 3, Channels: 3}
 	p := &stripPass{
 		e:        eng,
-		src:      out,
-		out:      out,
+		src:      dummy,
+		out:      dummy,
 		w:        int32(w),
 		h:        int32(h),
 		root:     root,
 		rootType: zp.rootType,
 		vp:       vp,
+		rawOut:   raw,
 	}
-	ctx := &Ctx{Mask: DepPixel | DepCoord}
 	if n := eng.workers(w * h); n > 1 && h > 1 && eng.renderParallel(p, ctx, n) {
-		return out, level
+		return ApplyColorizer(raw, w, h, col), level
 	}
 	p.rows(eng.dither, ctx, 0, int32(h), -1)
-	return out, level
+	return ApplyColorizer(raw, w, h, col), level
 }
 
 func summarizeTree(root *Node, rootType int) FilterSummary {

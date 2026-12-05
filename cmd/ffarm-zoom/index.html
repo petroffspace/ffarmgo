@@ -80,8 +80,10 @@ input[type=number] { width: 76px; padding: 5px 7px; font-variant-numeric: tabula
 .expr { margin-top: 8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px;
   color: var(--muted); background: var(--bg); padding: 6px 8px; border-radius: 6px; overflow-wrap: anywhere; }
 
-.tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px; }
+.tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 10px; }
 .tabs button.tab-on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.two-col input[type=number] { width: 100%; }
 
 .src-preview { width: 100%; height: 110px; border-radius: 7px; border: 1px solid var(--line);
   object-fit: cover; display: block; margin-bottom: 10px; background: var(--bg); }
@@ -166,10 +168,57 @@ input[type=number] { width: 76px; padding: 5px 7px; font-variant-numeric: tabula
     </section>
 
     <section class="card">
+      <h2>Mandelbrot Coloring</h2>
+      <div class="field">
+        <span>Algorithm</span>
+        <select id="colMode">
+          <option value="none">Original (Filter Default)</option>
+          <option value="palette">Cyclic Palette</option>
+          <option value="cosine">Cosine Waves</option>
+          <option value="domain">Domain Coloring (HSV)</option>
+          <option value="stripes">Equipotential Stripes</option>
+          <option value="bump">3D Slope / Bump Shading</option>
+        </select>
+      </div>
+
+      <div class="field" id="colPaletteRow">
+        <span>Palette</span>
+        <select id="colPalette">
+          <option value="ultra">Ultra Fractal Classic</option>
+          <option value="fire">Fire / Magma</option>
+          <option value="electric">Electric Neon</option>
+          <option value="aurora">Aurora / Ice</option>
+          <option value="gold">Copper &amp; Gold</option>
+          <option value="spectral">7-Color Spectral</option>
+        </select>
+      </div>
+
+      <div id="colParams">
+        <div class="field">
+          <div class="field-row"><span>Cycles</span><span id="colCyclesVal">3.00</span></div>
+          <input type="range" id="colCycles" min="0.5" max="20" step="0.25" value="3">
+        </div>
+
+        <div class="field">
+          <div class="field-row"><span>Phase</span><span id="colPhaseVal">0.00</span></div>
+          <input type="range" id="colPhase" min="0" max="1" step="0.01" value="0">
+        </div>
+
+        <div class="field" id="colReliefRow">
+          <div class="field-row"><span>Relief / Stripes</span><span id="colReliefVal">1.0</span></div>
+          <input type="range" id="colRelief" min="0" max="3" step="0.1" value="1">
+        </div>
+      </div>
+
+      <button id="randColBtn" class="primary" style="width:100%; justify-content:center;" type="button">Randomize Coloring</button>
+    </section>
+
+    <section class="card">
       <h2>Source</h2>
       <img class="src-preview" id="srcPreview" alt="Source preview">
       <div class="tabs">
-        <button id="tabGrad" class="tab-on" type="button">Gradient (Lossless)</button>
+        <button id="tabGrad" class="tab-on" type="button">Gradient</button>
+        <button id="tabMandel" type="button">Mandelbrot</button>
         <button id="tabImg" type="button">Image</button>
       </div>
 
@@ -208,6 +257,89 @@ input[type=number] { width: 76px; padding: 5px 7px; font-variant-numeric: tabula
 
         <button id="randGradBtn" class="primary" style="width:100%; justify-content:center;" type="button">Randomize Gradient</button>
         <p class="hint">Procedural gradients evaluate analytically at any zoom depth with zero pixelation.</p>
+      </div>
+
+      <div id="mandelPanel" hidden>
+        <div class="field">
+          <span>Preset</span>
+          <select id="mandelPreset">
+            <option value="">Custom</option>
+            <option value="full">Full Mandelbrot</option>
+            <option value="seahorse">Seahorse Valley</option>
+            <option value="elephant">Elephant Valley</option>
+            <option value="spiral_julia">Spiral Julia</option>
+            <option value="dendrite">Dendrite Julia</option>
+            <option value="rabbit">Douady Rabbit</option>
+            <option value="burningship">Burning Ship</option>
+            <option value="tricorn">Tricorn</option>
+          </select>
+        </div>
+
+        <div class="two-col">
+          <div class="field">
+            <span>Kind</span>
+            <select id="mandelKind">
+              <option value="mandelbrot">Mandelbrot</option>
+              <option value="julia">Julia</option>
+              <option value="burningship">Burning Ship</option>
+              <option value="tricorn">Tricorn</option>
+            </select>
+          </div>
+          <div class="field">
+            <span>Coloring</span>
+            <select id="mandelColoring">
+              <option value="smooth">Smooth Escape</option>
+              <option value="orbit_circle">Orbit Circle</option>
+              <option value="orbit_cross">Orbit Cross</option>
+              <option value="orbit_stalks">Orbit Stalks</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <span>Palette</span>
+          <select id="mandelPalette">
+            <option value="ultra">Ultra Fractal Classic</option>
+            <option value="fire">Fire / Magma</option>
+            <option value="electric">Electric Neon</option>
+            <option value="aurora">Aurora / Ice</option>
+            <option value="gold">Copper &amp; Gold</option>
+            <option value="spectral">7-Color Spectral</option>
+          </select>
+        </div>
+
+        <div class="two-col" id="juliaCoords" hidden>
+          <div class="field">
+            <span>Julia Re</span>
+            <input type="number" id="juliaRe" step="0.001" value="-0.74543">
+          </div>
+          <div class="field">
+            <span>Julia Im</span>
+            <input type="number" id="juliaIm" step="0.001" value="0.11301">
+          </div>
+        </div>
+
+        <div class="field">
+          <div class="field-row"><span>Iterations</span><span id="mandelIterVal">160</span></div>
+          <input type="range" id="mandelIter" min="32" max="512" step="8" value="160">
+        </div>
+
+        <div class="field">
+          <div class="field-row"><span>Scale</span><span id="mandelScaleVal">3.00</span></div>
+          <input type="range" id="mandelScale" min="0.05" max="4.0" step="0.05" value="3">
+        </div>
+
+        <div class="field">
+          <div class="field-row"><span>Cycles</span><span id="mandelCyclesVal">1.50</span></div>
+          <input type="range" id="mandelCycles" min="0.25" max="8.0" step="0.25" value="1.5">
+        </div>
+
+        <div class="field">
+          <div class="field-row"><span>Phase</span><span id="mandelPhaseVal">0.00</span></div>
+          <input type="range" id="mandelPhase" min="0" max="1" step="0.01" value="0">
+        </div>
+
+        <p class="hint">Analytical complex-plane source evaluated continuously at arbitrary resolution.</p>
       </div>
 
       <div id="imgPanel" hidden>
@@ -362,14 +494,47 @@ function applyServerState(s, rerender = true) {
     cellWrap.hidden = true;
   }
 
-  const isGrad = s.sourceMode === 'gradient';
-  $('#tabGrad').classList.toggle('tab-on', isGrad);
-  $('#tabImg').classList.toggle('tab-on', !isGrad);
-  $('#gradPanel').hidden = !isGrad;
-  $('#imgPanel').hidden = isGrad;
+  const mode = s.sourceMode || 'gradient';
+  $('#tabGrad').classList.toggle('tab-on', mode === 'gradient');
+  $('#tabMandel').classList.toggle('tab-on', mode === 'mandelbrot');
+  $('#tabImg').classList.toggle('tab-on', mode === 'image');
+  $('#gradPanel').hidden = mode !== 'gradient';
+  $('#mandelPanel').hidden = mode !== 'mandelbrot';
+  $('#imgPanel').hidden = mode !== 'image';
 
   if (s.imageName) {
     $('#imgMeta').innerHTML = `Loaded: <b>${esc(s.imageName)}</b> (${s.imageW}×${s.imageH})`;
+  }
+
+  const col = s.colorizer || { mode: 'none', palette: 'ultra', cycles: 3, phase: 0, relief: 1 };
+  $('#colMode').value = col.mode;
+  $('#colPalette').value = col.palette;
+  $('#colCycles').value = String(col.cycles);
+  $('#colCyclesVal').textContent = Number(col.cycles).toFixed(2);
+  $('#colPhase').value = String(col.phase);
+  $('#colPhaseVal').textContent = Number(col.phase).toFixed(2);
+  $('#colRelief').value = String(col.relief);
+  $('#colReliefVal').textContent = Number(col.relief).toFixed(1);
+  $('#colParams').hidden = col.mode === 'none';
+  $('#colPaletteRow').hidden = col.mode === 'none' || col.mode === 'domain';
+  $('#colReliefRow').hidden = col.mode !== 'stripes' && col.mode !== 'bump';
+
+  const m = s.mandelbrot || {};
+  if (m.kind) {
+    $('#mandelKind').value = m.kind;
+    $('#mandelColoring').value = m.coloring;
+    $('#mandelPalette').value = m.palette;
+    $('#juliaCoords').hidden = m.kind !== 'julia';
+    $('#juliaRe').value = String(m.juliaRe);
+    $('#juliaIm').value = String(m.juliaIm);
+    $('#mandelIter').value = String(m.maxIter);
+    $('#mandelIterVal').textContent = String(m.maxIter);
+    $('#mandelScale').value = String(Math.max(0.05, Math.min(4.0, m.scale)));
+    $('#mandelScaleVal').textContent = Number(m.scale) < 0.05 ? Number(m.scale).toExponential(2) : Number(m.scale).toFixed(2);
+    $('#mandelCycles').value = String(m.cycles);
+    $('#mandelCyclesVal').textContent = Number(m.cycles).toFixed(2);
+    $('#mandelPhase').value = String(m.phase);
+    $('#mandelPhaseVal').textContent = Number(m.phase).toFixed(2);
   }
 
   const g = s.gradient;
@@ -649,17 +814,68 @@ document.ondrop = (e) => {
   else uploadFile('/api/source/image', f);
 };
 
-// Source tabs & gradient controls
+// Source tabs, colorizer & gradient/mandelbrot controls
 $('#tabGrad').onclick = () => postJSON('/api/source/mode', { mode: 'gradient' });
+$('#tabMandel').onclick = () => postJSON('/api/source/mode', { mode: 'mandelbrot' });
 $('#tabImg').onclick = () => {
   if (state.server && state.server.imageName) postJSON('/api/source/mode', { mode: 'image' });
   else {
     $('#tabGrad').classList.remove('tab-on');
+    $('#tabMandel').classList.remove('tab-on');
     $('#tabImg').classList.add('tab-on');
     $('#gradPanel').hidden = true;
+    $('#mandelPanel').hidden = true;
     $('#imgPanel').hidden = false;
   }
 };
+
+$('#colMode').onchange = () => postJSON('/api/colorizer', { mode: $('#colMode').value });
+$('#colPalette').onchange = () => postJSON('/api/colorizer', { palette: $('#colPalette').value });
+$('#colCycles').oninput = () => { $('#colCyclesVal').textContent = Number($('#colCycles').value).toFixed(2); };
+$('#colCycles').onchange = () => postJSON('/api/colorizer', { cycles: +$('#colCycles').value });
+$('#colPhase').oninput = () => { $('#colPhaseVal').textContent = Number($('#colPhase').value).toFixed(2); };
+$('#colPhase').onchange = () => postJSON('/api/colorizer', { phase: +$('#colPhase').value });
+$('#colRelief').oninput = () => { $('#colReliefVal').textContent = Number($('#colRelief').value).toFixed(1); };
+$('#colRelief').onchange = () => postJSON('/api/colorizer', { relief: +$('#colRelief').value });
+$('#randColBtn').onclick = () => postJSON('/api/colorizer', { randomize: true });
+
+const mandelPresets = {
+  full: { kind: 'mandelbrot', coloring: 'smooth', palette: 'ultra', cx: -0.5, cy: 0, scale: 3.0, maxIter: 160, cycles: 1.5, phase: 0 },
+  seahorse: { kind: 'mandelbrot', coloring: 'smooth', palette: 'electric', cx: -0.743643887, cy: 0.131825904, scale: 0.004, maxIter: 320, cycles: 2.0, phase: 0 },
+  elephant: { kind: 'mandelbrot', coloring: 'orbit_stalks', palette: 'gold', cx: 0.2817179, cy: 0.5771052, scale: 0.015, maxIter: 280, cycles: 2.0, phase: 0.1 },
+  spiral_julia: { kind: 'julia', coloring: 'smooth', palette: 'aurora', cx: 0, cy: 0, scale: 2.8, juliaRe: -0.74543, juliaIm: 0.11301, maxIter: 200, cycles: 2.0, phase: 0 },
+  dendrite: { kind: 'julia', coloring: 'orbit_stalks', palette: 'electric', cx: 0, cy: 0, scale: 2.8, juliaRe: 0.0, juliaIm: 1.0, maxIter: 180, cycles: 1.8, phase: 0 },
+  rabbit: { kind: 'julia', coloring: 'orbit_circle', palette: 'fire', cx: 0, cy: 0, scale: 2.8, juliaRe: -0.123, juliaIm: 0.745, maxIter: 180, cycles: 1.5, phase: 0 },
+  burningship: { kind: 'burningship', coloring: 'smooth', palette: 'fire', cx: -0.45, cy: -0.5, scale: 3.0, maxIter: 180, cycles: 1.8, phase: 0 },
+  tricorn: { kind: 'tricorn', coloring: 'smooth', palette: 'spectral', cx: -0.2, cy: 0, scale: 3.4, maxIter: 160, cycles: 1.5, phase: 0 },
+};
+
+function updateMandelbrot(payload) {
+  return postJSON('/api/source/mandelbrot', payload);
+}
+$('#mandelPreset').onchange = () => {
+  const p = mandelPresets[$('#mandelPreset').value];
+  if (p) updateMandelbrot(p);
+};
+$('#mandelKind').onchange = () => {
+  $('#mandelPreset').value = '';
+  const kind = $('#mandelKind').value;
+  if (kind === 'julia') updateMandelbrot({ kind, cx: 0, cy: 0, scale: 2.8 });
+  else if (kind === 'burningship') updateMandelbrot({ kind, cx: -0.45, cy: -0.5, scale: 3.0 });
+  else updateMandelbrot({ kind, cx: -0.5, cy: 0, scale: 3.0 });
+};
+$('#mandelColoring').onchange = () => { $('#mandelPreset').value = ''; updateMandelbrot({ coloring: $('#mandelColoring').value }); };
+$('#mandelPalette').onchange = () => updateMandelbrot({ palette: $('#mandelPalette').value });
+$('#juliaRe').onchange = () => { $('#mandelPreset').value = ''; updateMandelbrot({ juliaRe: +$('#juliaRe').value }); };
+$('#juliaIm').onchange = () => { $('#mandelPreset').value = ''; updateMandelbrot({ juliaIm: +$('#juliaIm').value }); };
+$('#mandelIter').oninput = () => { $('#mandelIterVal').textContent = $('#mandelIter').value; };
+$('#mandelIter').onchange = () => updateMandelbrot({ maxIter: +$('#mandelIter').value });
+$('#mandelScale').oninput = () => { $('#mandelScaleVal').textContent = Number($('#mandelScale').value).toFixed(2); };
+$('#mandelScale').onchange = () => { $('#mandelPreset').value = ''; updateMandelbrot({ scale: +$('#mandelScale').value }); };
+$('#mandelCycles').oninput = () => { $('#mandelCyclesVal').textContent = Number($('#mandelCycles').value).toFixed(2); };
+$('#mandelCycles').onchange = () => updateMandelbrot({ cycles: +$('#mandelCycles').value });
+$('#mandelPhase').oninput = () => { $('#mandelPhaseVal').textContent = Number($('#mandelPhase').value).toFixed(2); };
+$('#mandelPhase').onchange = () => updateMandelbrot({ phase: +$('#mandelPhase').value });
 $('#gradStyle').onchange = () => updateGradient({ style: $('#gradStyle').value });
 $('#angleRange').oninput = () => { $('#angleVal').textContent = $('#angleRange').value + '°'; };
 $('#angleRange').onchange = () => updateGradient({ angleDeg: +$('#angleRange').value });

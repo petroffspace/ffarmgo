@@ -125,6 +125,69 @@ func TestZoomServerEndpoints(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("POST /api/source/image code=%d: %s", rec.Code, rec.Body.String())
 	}
+
+	// POST /api/source/mandelbrot + GET /api/source/preview.png
+	mandelBody, _ := json.Marshal(map[string]any{
+		"kind":     "julia",
+		"coloring": "orbit_stalks",
+		"palette":  "electric",
+		"juliaRe":  -0.74543,
+		"juliaIm":  0.11301,
+		"scale":    2.8,
+		"maxIter":  128,
+		"cycles":   2.0,
+		"phase":    0.1,
+	})
+	req := httptest.NewRequest("POST", "/api/source/mandelbrot", bytes.NewReader(mandelBody))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/source/mandelbrot code=%d: %s", rec.Code, rec.Body.String())
+	}
+	var ms stateResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &ms); err != nil {
+		t.Fatalf("decode mandelbrot state: %v", err)
+	}
+	if ms.SourceMode != "mandelbrot" || ms.Mandelbrot.Kind != "julia" {
+		t.Fatalf("unexpected mandelbrot state: mode=%q kind=%q", ms.SourceMode, ms.Mandelbrot.Kind)
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/source/preview.png", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("mandelbrot preview code=%d", rec.Code)
+	}
+	if img, err := png.Decode(bytes.NewReader(rec.Body.Bytes())); err != nil || img.Bounds().Dx() != 240 {
+		t.Fatalf("invalid mandelbrot preview png: %v", err)
+	}
+
+	// POST /api/colorizer across modes and render PNG
+	for _, mode := range []string{"palette", "cosine", "domain", "stripes", "bump"} {
+		colBody, _ := json.Marshal(map[string]any{
+			"mode":    mode,
+			"palette": "fire",
+			"cycles":  4.0,
+			"phase":   0.2,
+			"relief":  1.5,
+		})
+		creq := httptest.NewRequest("POST", "/api/colorizer", bytes.NewReader(colBody))
+		creq.Header.Set("Content-Type", "application/json")
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, creq)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("POST /api/colorizer %s code=%d: %s", mode, rec.Code, rec.Body.String())
+		}
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/render.png?cx=0.5&cy=0.5&zoom=1&w=128&h=96", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("colored mandelbrot render code=%d: %s", rec.Code, rec.Body.String())
+	}
+	if img, err := png.Decode(bytes.NewReader(rec.Body.Bytes())); err != nil || img.Bounds().Dx() != 128 {
+		t.Fatalf("invalid colored mandelbrot render png: %v", err)
+	}
 }
 
 func postMultipart(t *testing.T, h http.Handler, url, filename string, data []byte) *httptest.ResponseRecorder {
