@@ -214,19 +214,23 @@ func (gs GradientSpec) RGBAtUV(u, v float64) (r, g, b float64) {
 		t = clamp01(0.5 + rx/sc)
 	}
 
-	if len(gs.Stops) == 0 {
+	return sampleStops(gs.Stops, t)
+}
+
+func sampleStops(stops []GradientStop, t float64) (r, g, b float64) {
+	if len(stops) == 0 {
 		return t, t, t
 	}
-	if len(gs.Stops) == 1 || t <= gs.Stops[0].Pos {
-		s := gs.Stops[0]
+	if len(stops) == 1 || t <= stops[0].Pos {
+		s := stops[0]
 		return s.R, s.G, s.B
 	}
-	last := gs.Stops[len(gs.Stops)-1]
+	last := stops[len(stops)-1]
 	if t >= last.Pos {
 		return last.R, last.G, last.B
 	}
-	for i := 1; i < len(gs.Stops); i++ {
-		s0, s1 := gs.Stops[i-1], gs.Stops[i]
+	for i := 1; i < len(stops); i++ {
+		s0, s1 := stops[i-1], stops[i]
 		if t <= s1.Pos {
 			span := s1.Pos - s0.Pos
 			if span <= 1e-12 {
@@ -237,6 +241,103 @@ func (gs GradientSpec) RGBAtUV(u, v float64) (r, g, b float64) {
 		}
 	}
 	return last.R, last.G, last.B
+}
+
+// BlendedSource cross-fades two ContinuousSource instances by Alpha in [0, 1].
+type BlendedSource struct {
+	A, B  ContinuousSource
+	Alpha float64
+}
+
+// RGBAtUV evaluates and blends A and B at (u, v).
+func (bs BlendedSource) RGBAtUV(u, v float64) (r, g, b float64) {
+	m := clamp01(bs.Alpha)
+	if bs.A == nil && bs.B == nil {
+		return 0, 0, 0
+	}
+	if bs.A == nil || m >= 1-1e-9 {
+		return bs.B.RGBAtUV(u, v)
+	}
+	if bs.B == nil || m <= 1e-9 {
+		return bs.A.RGBAtUV(u, v)
+	}
+	r0, g0, b0 := bs.A.RGBAtUV(u, v)
+	r1, g1, b1 := bs.B.RGBAtUV(u, v)
+	return r0 + (r1-r0)*m, g0 + (g1-g0)*m, b0 + (b1-b0)*m
+}
+
+// InterpolateGradient morphs stops (even across mismatched stop counts),
+// shortest-arc angle, log-space scale, and center between two gradients.
+// When styles differ, it returns a BlendedSource cross-fading the two styles.
+func InterpolateGradient(a, b GradientSpec, t float64) (ContinuousSource, GradientSpec) {
+	t = clamp01(t)
+
+	// Sorted deduplicated union of stop positions.
+	allPos := make([]float64, 0, len(a.Stops)+len(b.Stops)+2)
+	allPos = append(allPos, 0, 1)
+	for _, s := range a.Stops {
+		allPos = append(allPos, clamp01(s.Pos))
+	}
+	for _, s := range b.Stops {
+		allPos = append(allPos, clamp01(s.Pos))
+	}
+	sort.Float64s(allPos)
+	uniq := make([]float64, 0, len(allPos))
+	for _, p := range allPos {
+		if len(uniq) == 0 || p-uniq[len(uniq)-1] > 1e-6 {
+			uniq = append(uniq, p)
+		}
+	}
+
+	stops := make([]GradientStop, len(uniq))
+	for i, p := range uniq {
+		r0, g0, b0 := sampleStops(a.Stops, p)
+		r1, g1, b1 := sampleStops(b.Stops, p)
+		stops[i] = GradientStop{
+			Pos: p,
+			R:   r0 + (r1-r0)*t,
+			G:   g0 + (g1-g0)*t,
+			B:   b0 + (b1-b0)*t,
+		}
+	}
+
+	// Shortest-arc angular interpolation.
+	da := math.Mod(b.Angle-a.Angle+math.Pi, 2*math.Pi)
+	if da < 0 {
+		da += 2 * math.Pi
+	}
+	da -= math.Pi
+	angle := a.Angle + t*da
+
+	sa := max(a.Scale, 0.05)
+	sb := max(b.Scale, 0.05)
+	scale := math.Exp(math.Log(sa)*(1-t) + math.Log(sb)*t)
+
+	cx := a.CenterX + (b.CenterX-a.CenterX)*t
+	cy := a.CenterY + (b.CenterY-a.CenterY)*t
+
+	style := a.Style
+	if t >= 0.5 && b.Style != "" {
+		style = b.Style
+	}
+	spec := GradientSpec{
+		Style:   style,
+		Stops:   stops,
+		Angle:   angle,
+		CenterX: cx,
+		CenterY: cy,
+		Scale:   scale,
+		Seed:    a.Seed,
+		Colors:  a.Colors,
+	}
+	if a.Style == b.Style || a.Style == "" || b.Style == "" {
+		return spec, spec
+	}
+	ga := spec
+	ga.Style = a.Style
+	gb := spec
+	gb.Style = b.Style
+	return BlendedSource{A: ga, B: gb, Alpha: t}, spec
 }
 
 // PreviewFrame renders the gradient directly into an RGB Frame of size w×h.

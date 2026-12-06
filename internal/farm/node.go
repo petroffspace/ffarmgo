@@ -73,9 +73,10 @@ type Node struct {
 	W, H  int32   // +0x38, +0x3c
 	Val   Value   // result slot (start of the value buffer, +0x18)
 
-	fn   func(e *Engine, n *Node, ctx *Ctx) // +0x1c
-	prep func(e *Engine, n *Node)           // +0x78
-	priv any                                // +0x30
+	fn        func(e *Engine, n *Node, ctx *Ctx) // +0x1c
+	prep      func(e *Engine, n *Node)           // +0x78
+	priv      any                                // +0x30
+	tileCache [2]tileCacheEntry                  // per-worker L1 plasma tile cache
 }
 
 // arg is one constructor argument: a child node or an immediate value.

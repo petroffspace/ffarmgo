@@ -370,6 +370,7 @@ func (e *Engine) renderParallel(p *stripPass, ctx *Ctx, n int) bool {
 			FractalPlasma: e.FractalPlasma,
 			ContinuousSrc: e.ContinuousSrc,
 			fractalLevel:  e.fractalLevel,
+			fractalLOD:    e.fractalLOD,
 			Workers:       1,
 		}
 		ws[i].root = cloneTree(p.root, map[*Node]*Node{})
@@ -438,6 +439,7 @@ func cloneTree(n *Node, seen map[*Node]*Node) *Node {
 	}
 	c := *n
 	seen[n] = &c
+	c.tileCache = [2]tileCacheEntry{}
 	c.Args = append([]Value(nil), n.Args...)
 	c.Kids = make([]*Node, len(n.Kids))
 	for i, k := range n.Kids {

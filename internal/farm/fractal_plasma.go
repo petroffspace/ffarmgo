@@ -13,8 +13,10 @@ const (
 	fractalMaxLevel  = 48
 	tileInner        = 16
 	tileDim          = 19 // local coordinates [-1 .. 17] stored at indices [0 .. 18]
-	maxCachedTiles   = 16384
+	maxGenTiles      = 8192
 )
+
+var lnPassDecay = math.Log(passDecay)
 
 type tileKey struct {
 	level uint8
@@ -22,19 +24,43 @@ type tileKey struct {
 	ty    int64
 }
 
+type tileCacheEntry struct {
+	key  tileKey
+	tile *plasmaTile
+}
+
 type plasmaTile [tileDim][tileDim]float64
 
 type fractalPlasma struct {
-	mode               int
-	seed               uint64
-	base               []float32
-	vMin, vMax         float64
-	dMin, dMax         float64
-	child              *Node
-	evalEng            *Engine
-	ctx                Ctx
-	mu                 sync.RWMutex
-	tiles              map[tileKey]*plasmaTile
+	mode           int
+	seed           uint64
+	base           []float32
+	vMin, vMax     float64
+	dMin, dMax     float64
+	child          *Node
+	childConst     bool
+	constH         float64
+	childHasDither bool
+	evalEng        *Engine
+	ctx            Ctx
+	mu             sync.RWMutex
+	curr           map[tileKey]*plasmaTile
+	prev           map[tileKey]*plasmaTile
+}
+
+func treeHasOp(n *Node, name string) bool {
+	if n == nil {
+		return false
+	}
+	if n.Name == name {
+		return true
+	}
+	for _, k := range n.Kids {
+		if treeHasOp(k, name) {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *Engine) fractalFractCtor(name string, mode int, g *growCtx, typ int, kids []*Node) *Node {
@@ -56,30 +82,43 @@ func (e *Engine) fractalFractCtor(name string, mode int, g *growCtx, typ int, ki
 	p := e.plasmaRaw(256, 256, mode, child, g.rng.Clone(), g.dims)
 
 	var evalEng *Engine
+	childConst := p.child == nil
+	constH := 0.5
+	childHasDither := false
 	if p.child != nil {
-		evalEng = &Engine{
-			perm:          e.perm,
-			dither:        rng.FromState(rng.DitherState),
-			PlasmaN:       256,
-			src:           e.src,
-			ContinuousSrc: e.ContinuousSrc,
-			FractalPlasma: true,
-			fractalLevel:  fractalBaseLevel,
+		if p.child.Flags&(DepCoord|DepPixel) == 0 {
+			childConst = true
+			constH = p.child.Val.D[0]
+		} else {
+			childHasDither = treeHasOp(p.child, "dither")
+			evalEng = &Engine{
+				perm:          e.perm,
+				dither:        rng.FromState(rng.DitherState),
+				PlasmaN:       256,
+				src:           e.src,
+				ContinuousSrc: e.ContinuousSrc,
+				FractalPlasma: true,
+				fractalLevel:  fractalBaseLevel,
+			}
 		}
 	}
 
 	n.priv = &fractalPlasma{
-		mode:    mode,
-		seed:    splitMix64((seed31 << 32) ^ rngState ^ uint64(mode+1)),
-		base:    p.grid,
-		vMin:    p.vMin,
-		vMax:    p.vMax,
-		dMin:    p.dMin,
-		dMax:    p.dMax,
-		child:   p.child,
-		evalEng: evalEng,
-		ctx:     p.ctx,
-		tiles:   make(map[tileKey]*plasmaTile),
+		mode:           mode,
+		seed:           splitMix64((seed31 << 32) ^ rngState ^ uint64(mode+1)),
+		base:           p.grid,
+		vMin:           p.vMin,
+		vMax:           p.vMax,
+		dMin:           p.dMin,
+		dMax:           p.dMax,
+		child:          p.child,
+		childConst:     childConst,
+		constH:         constH,
+		childHasDither: childHasDither,
+		evalEng:        evalEng,
+		ctx:            p.ctx,
+		curr:           make(map[tileKey]*plasmaTile),
+		prev:           make(map[tileKey]*plasmaTile),
 	}
 	return n
 }
@@ -99,15 +138,18 @@ func fractalHash(seed uint64, level int, wgx, wgy int64) uint64 {
 }
 
 func (fp *fractalPlasma) heightLocked(level int, wgx, wgy, n int64) float64 {
-	if fp.child == nil {
-		return 0.5
+	if fp.childConst {
+		return fp.constH
 	}
 	fp.ctx.U = float64(wgx) / float64(n)
 	fp.ctx.V = float64(wgy) / float64(n)
 	fp.ctx.IX = int32(wgx)
 	fp.ctx.IY = int32(wgy)
 	fp.evalEng.fractalLevel = level
-	fp.evalEng.dither = rng.FromState(rng.DitherState)
+	fp.evalEng.fractalLOD = 0
+	if fp.childHasDither {
+		fp.evalEng.dither = rng.FromState(rng.DitherState)
+	}
 	fp.evalEng.eval(fp.child, &fp.ctx)
 	return fp.child.Val.D[0]
 }
@@ -132,10 +174,40 @@ func (fp *fractalPlasma) dispLocked(level int, gx, gy int64, step int) float64 {
 		hEff = 0.25
 	}
 	exp := 16*h + float64(step)*hEff
-	scale := math.Pow(passDecay, exp)
+	scale := math.Exp(exp * lnPassDecay)
 
 	bits := fractalHash(fp.seed, level, wgx, wgy)
-	return shaper.ShapedDraw(func() uint32 { return uint32(bits >> 33) }, 0, scale)
+	return shaper.ShapeU15(uint32(bits>>33), scale)
+}
+
+func (fp *fractalPlasma) getTileCached(n *Node, level int, tx, ty int64) *plasmaTile {
+	if level < fractalBaseLevel {
+		level = fractalBaseLevel
+	} else if level > fractalMaxLevel {
+		level = fractalMaxLevel
+	}
+	tilesPerAxis := int64(1) << (level - 4)
+	tMask := tilesPerAxis - 1
+	tx &= tMask
+	ty &= tMask
+	key := tileKey{level: uint8(level), tx: tx, ty: ty}
+
+	if n != nil {
+		if n.tileCache[0].key == key {
+			return n.tileCache[0].tile
+		}
+		if n.tileCache[1].key == key {
+			n.tileCache[0], n.tileCache[1] = n.tileCache[1], n.tileCache[0]
+			return n.tileCache[0].tile
+		}
+	}
+
+	tile := fp.getTileByKey(level, tx, ty, key)
+	if n != nil {
+		n.tileCache[1] = n.tileCache[0]
+		n.tileCache[0] = tileCacheEntry{key: key, tile: tile}
+	}
+	return tile
 }
 
 func (fp *fractalPlasma) getTile(level int, tx, ty int64) *plasmaTile {
@@ -149,9 +221,15 @@ func (fp *fractalPlasma) getTile(level int, tx, ty int64) *plasmaTile {
 	tx &= tMask
 	ty &= tMask
 	key := tileKey{level: uint8(level), tx: tx, ty: ty}
+	return fp.getTileByKey(level, tx, ty, key)
+}
 
+func (fp *fractalPlasma) getTileByKey(level int, tx, ty int64, key tileKey) *plasmaTile {
 	fp.mu.RLock()
-	tile := fp.tiles[key]
+	tile := fp.curr[key]
+	if tile == nil {
+		tile = fp.prev[key]
+	}
 	fp.mu.RUnlock()
 	if tile != nil {
 		return tile
@@ -159,11 +237,16 @@ func (fp *fractalPlasma) getTile(level int, tx, ty int64) *plasmaTile {
 
 	fp.mu.Lock()
 	defer fp.mu.Unlock()
-	if tile = fp.tiles[key]; tile != nil {
+	if tile = fp.curr[key]; tile != nil {
 		return tile
 	}
-	if len(fp.tiles) >= maxCachedTiles {
-		fp.tiles = make(map[tileKey]*plasmaTile)
+	if len(fp.curr) >= maxGenTiles {
+		fp.prev = fp.curr
+		fp.curr = make(map[tileKey]*plasmaTile, 256)
+	}
+	if tile = fp.prev[key]; tile != nil {
+		fp.curr[key] = tile
+		return tile
 	}
 	return fp.getTileLocked(level, tx, ty)
 }
@@ -174,7 +257,11 @@ func (fp *fractalPlasma) getTileLocked(level int, tx, ty int64) *plasmaTile {
 	tx &= tMask
 	ty &= tMask
 	key := tileKey{level: uint8(level), tx: tx, ty: ty}
-	if tile := fp.tiles[key]; tile != nil {
+	if tile := fp.curr[key]; tile != nil {
+		return tile
+	}
+	if tile := fp.prev[key]; tile != nil {
+		fp.curr[key] = tile
 		return tile
 	}
 
@@ -190,7 +277,7 @@ func (fp *fractalPlasma) getTileLocked(level int, tx, ty int64) *plasmaTile {
 				tile[j+1][i+1] = float64(fp.base[row+wx])
 			}
 		}
-		fp.tiles[key] = tile
+		fp.curr[key] = tile
 		return tile
 	}
 
@@ -251,7 +338,7 @@ func (fp *fractalPlasma) getTileLocked(level int, tx, ty int64) *plasmaTile {
 		}
 	}
 
-	fp.tiles[key] = tile
+	fp.curr[key] = tile
 	return tile
 }
 
@@ -277,12 +364,12 @@ func (fp *fractalPlasma) targetLevel(e *Engine) int {
 	return l
 }
 
-func (fp *fractalPlasma) locate(level int, u, v float64) (tile *plasmaTile, lx, ly int, sx, sy float64) {
+func (fp *fractalPlasma) locate(n *Node, level int, u, v float64) (tile *plasmaTile, lx, ly int, sx, sy float64) {
 	u = wrapUnit(u)
 	v = wrapUnit(v)
-	n := float64(int64(1) << level)
-	fx := u * n
-	fy := v * n
+	nGrid := float64(int64(1) << level)
+	fx := u * nGrid
+	fy := v * nGrid
 	ix := int64(math.Floor(fx))
 	iy := int64(math.Floor(fy))
 	sx = fx - float64(ix)
@@ -291,7 +378,7 @@ func (fp *fractalPlasma) locate(level int, u, v float64) (tile *plasmaTile, lx, 
 	ty := iy >> 4
 	lx = int(ix - (tx << 4))
 	ly = int(iy - (ty << 4))
-	tile = fp.getTile(level, tx, ty)
+	tile = fp.getTileCached(n, level, tx, ty)
 	return tile, lx, ly, sx, sy
 }
 
@@ -301,11 +388,22 @@ func bilerp(v00, v10, v01, v11, sx, sy float64) float64 {
 	return a + (b-a)*sy
 }
 
-func evalFractalRfract(e *Engine, n *Node, c *Ctx) {
-	fp := n.priv.(*fractalPlasma)
-	level := fp.targetLevel(e)
-	tile, lx, ly, sx, sy := fp.locate(level, c.U, c.V)
+func (fp *fractalPlasma) targetLOD(e *Engine) float64 {
+	lod := e.fractalLOD
+	if lod <= 0 || math.IsNaN(lod) || math.IsInf(lod, 0) {
+		return float64(fp.targetLevel(e))
+	}
+	if lod < float64(fractalBaseLevel) {
+		return float64(fractalBaseLevel)
+	}
+	if lod > float64(fractalMaxLevel) {
+		return float64(fractalMaxLevel)
+	}
+	return lod
+}
 
+func (fp *fractalPlasma) sampleRfractAtLevel(n *Node, level int, u, v float64) float64 {
+	tile, lx, ly, sx, sy := fp.locate(n, level, u, v)
 	val := bilerp(
 		tile[ly+1][lx+1],
 		tile[ly+1][lx+2],
@@ -315,16 +413,28 @@ func evalFractalRfract(e *Engine, n *Node, c *Ctx) {
 	)
 	rngV := fp.vMax - fp.vMin
 	if rngV <= 0 || math.IsNaN(rngV) {
-		n.Val.D[0] = 0
-		return
+		return 0
 	}
-	n.Val.D[0] = clamp01((val - fp.vMin) / rngV)
+	return clamp01((val - fp.vMin) / rngV)
 }
 
-func evalFractalBfract(e *Engine, n *Node, c *Ctx) {
+func evalFractalRfract(e *Engine, n *Node, c *Ctx) {
 	fp := n.priv.(*fractalPlasma)
-	level := fp.targetLevel(e)
-	tile, lx, ly, sx, sy := fp.locate(level, c.U, c.V)
+	lod := fp.targetLOD(e)
+	lo := int(math.Floor(lod))
+	frac := lod - float64(lo)
+	vLo := fp.sampleRfractAtLevel(n, lo, c.U, c.V)
+	if frac < 1e-6 || lo >= fractalMaxLevel {
+		n.Val.D[0] = vLo
+		return
+	}
+	alpha := frac * frac * (3 - 2*frac)
+	vHi := fp.sampleRfractAtLevel(n, lo+1, c.U, c.V)
+	n.Val.D[0] = vLo + (vHi-vLo)*alpha
+}
+
+func (fp *fractalPlasma) sampleBfractAtLevel(n *Node, level int, u, v float64) (float64, float64) {
+	tile, lx, ly, sx, sy := fp.locate(n, level, u, v)
 	slopeScale := math.Ldexp(1.0, level-fractalBaseLevel)
 
 	dx00 := (tile[ly+1][lx+1] - tile[ly+1][lx]) * slopeScale
@@ -342,10 +452,26 @@ func evalFractalBfract(e *Engine, n *Node, c *Ctx) {
 
 	rngD := fp.dMax - fp.dMin
 	if rngD <= 0 || math.IsNaN(rngD) {
-		n.Val.D[0], n.Val.D[1], n.Val.Flag = 0, 0, 0
-		return
+		return 0, 0
 	}
 	b0 := clamp01((dx-fp.dMin)/rngD) - 0.5
 	b1 := clamp01((dy-fp.dMin)/rngD) - 0.5
-	n.Val.D[0], n.Val.D[1], n.Val.Flag = b0+b0, b1+b1, 0
+	return b0 + b0, b1 + b1
+}
+
+func evalFractalBfract(e *Engine, n *Node, c *Ctx) {
+	fp := n.priv.(*fractalPlasma)
+	lod := fp.targetLOD(e)
+	lo := int(math.Floor(lod))
+	frac := lod - float64(lo)
+	xLo, yLo := fp.sampleBfractAtLevel(n, lo, c.U, c.V)
+	if frac < 1e-6 || lo >= fractalMaxLevel {
+		n.Val.D[0], n.Val.D[1], n.Val.Flag = xLo, yLo, 0
+		return
+	}
+	alpha := frac * frac * (3 - 2*frac)
+	xHi, yHi := fp.sampleBfractAtLevel(n, lo+1, c.U, c.V)
+	n.Val.D[0] = xLo + (xHi-xLo)*alpha
+	n.Val.D[1] = yLo + (yHi-yLo)*alpha
+	n.Val.Flag = 0
 }

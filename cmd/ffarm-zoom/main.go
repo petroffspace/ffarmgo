@@ -29,6 +29,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"ffarmgo/internal/anim"
 	"ffarmgo/internal/farm"
 	"ffarmgo/internal/gdo"
 )
@@ -67,6 +68,8 @@ type zoomServer struct {
 	rev        int
 	sem        chan struct{}
 	seedSeq    atomic.Int64
+	animProj   anim.Project
+	animRun    *anim.Runner
 }
 
 func newZoomServer(gdoPath string, cell int) (*zoomServer, error) {
@@ -78,6 +81,8 @@ func newZoomServer(gdoPath string, cell int) (*zoomServer, error) {
 		colorizer: farm.DefaultColorizer(),
 		sem:       make(chan struct{}, workers),
 		cell:      -1,
+		animProj:  anim.DefaultProject(),
+		animRun:   anim.NewRunner(),
 	}
 	s.seedSeq.Store(time.Now().UnixNano())
 
@@ -114,6 +119,14 @@ func (s *zoomServer) routes() http.Handler {
 	m.HandleFunc("POST /api/colorizer", s.handleSetColorizer)
 	m.HandleFunc("GET /api/source/preview.png", s.handleSourcePreview)
 	m.HandleFunc("GET /api/render.png", s.handleRender)
+	m.HandleFunc("GET /api/anim/project", s.handleAnimGetProject)
+	m.HandleFunc("POST /api/anim/project", s.handleAnimSetProject)
+	m.HandleFunc("POST /api/anim/autofocus", s.handleAnimAutoFocus)
+	m.HandleFunc("GET /api/anim/frame.png", s.handleAnimFrame)
+	m.HandleFunc("POST /api/anim/render", s.handleAnimStartRender)
+	m.HandleFunc("GET /api/anim/render/status", s.handleAnimRenderStatus)
+	m.HandleFunc("POST /api/anim/render/cancel", s.handleAnimRenderCancel)
+	m.HandleFunc("GET /api/anim/render/download", s.handleAnimRenderDownload)
 	return m
 }
 
@@ -226,6 +239,7 @@ type stateResponse struct {
 	ImageName          string              `json:"imageName,omitempty"`
 	ImageW             int                 `json:"imageW,omitempty"`
 	ImageH             int                 `json:"imageH,omitempty"`
+	FFmpegAvailable    bool                `json:"ffmpegAvailable"`
 }
 
 func (s *zoomServer) stateLocked() stateResponse {
@@ -247,6 +261,7 @@ func (s *zoomServer) stateLocked() stateResponse {
 		MandelbrotKinds:    farm.MandelbrotKinds,
 		MandelbrotColoring: farm.MandelbrotColorings,
 		ImageName:          s.imgName,
+		FFmpegAvailable:    anim.FFmpegAvailable(),
 	}
 	if s.imgFrame != nil {
 		resp.ImageW = s.imgFrame.W
@@ -330,15 +345,16 @@ func (s *zoomServer) handleSelectCell(w http.ResponseWriter, r *http.Request) {
 
 func (s *zoomServer) handleSetGradient(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Randomize bool     `json:"randomize"`
-		Style     string   `json:"style"`
-		Colors    []string `json:"colors"`
-		Angle     *float64 `json:"angle"`
-		AngleDeg  *float64 `json:"angleDeg"`
-		Scale     *float64 `json:"scale"`
-		CenterX   *float64 `json:"cx"`
-		CenterY   *float64 `json:"cy"`
-		Seed      *int64   `json:"seed"`
+		Randomize bool                `json:"randomize"`
+		Style     string              `json:"style"`
+		Colors    []string            `json:"colors"`
+		Stops     []farm.GradientStop `json:"stops"`
+		Angle     *float64            `json:"angle"`
+		AngleDeg  *float64            `json:"angleDeg"`
+		Scale     *float64            `json:"scale"`
+		CenterX   *float64            `json:"cx"`
+		CenterY   *float64            `json:"cy"`
+		Seed      *int64              `json:"seed"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -353,7 +369,23 @@ func (s *zoomServer) handleSetGradient(w http.ResponseWriter, r *http.Request) {
 		colors = s.grad.Colors
 	}
 
-	if req.Randomize || req.Seed != nil || req.Colors != nil {
+	if len(req.Stops) >= 2 {
+		s.grad.Stops = append([]farm.GradientStop(nil), req.Stops...)
+		if req.Colors != nil {
+			s.grad.Colors = append([]string(nil), req.Colors...)
+		}
+		if req.Seed != nil {
+			s.grad.Seed = *req.Seed
+		}
+		if req.Style != "" && req.Style != "random" {
+			for _, st := range farm.GradientStyles {
+				if st == req.Style {
+					s.grad.Style = st
+					break
+				}
+			}
+		}
+	} else if req.Randomize || req.Seed != nil || req.Colors != nil {
 		seed := s.grad.Seed
 		if req.Randomize {
 			seed = s.seedSeq.Add(0x9e3779b9)
@@ -570,6 +602,12 @@ func (s *zoomServer) handleSetColorizer(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, s.stateLocked())
 }
 
+var fastPNGEncoder = png.Encoder{CompressionLevel: png.BestSpeed}
+
+func encodeFastPNG(w io.Writer, img image.Image) error {
+	return fastPNGEncoder.Encode(w, img)
+}
+
 func (s *zoomServer) handleSourcePreview(w http.ResponseWriter, _ *http.Request) {
 	const pw, ph = 240, 150
 	s.mu.RLock()
@@ -606,7 +644,7 @@ func (s *zoomServer) handleSourcePreview(w http.ResponseWriter, _ *http.Request)
 	}
 
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, frame.Image()); err != nil {
+	if err := encodeFastPNG(&buf, frame.Image()); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -640,8 +678,14 @@ func (s *zoomServer) handleRender(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	frame, level := plan.RenderColored(width, height, vp, col)
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, frame.Image()); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	var encErr error
+	if q.Has("download") {
+		encErr = png.Encode(&buf, frame.Image())
+	} else {
+		encErr = encodeFastPNG(&buf, frame.Image())
+	}
+	if encErr != nil {
+		http.Error(w, encErr.Error(), http.StatusInternalServerError)
 		return
 	}
 	elapsed := time.Since(start)
@@ -654,6 +698,153 @@ func (s *zoomServer) handleRender(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", `attachment; filename="ffarm-zoom.png"`)
 	}
 	w.Write(buf.Bytes())
+}
+
+// ---- Animation Studio endpoints ----
+
+func (s *zoomServer) handleAnimGetProject(w http.ResponseWriter, _ *http.Request) {
+	s.mu.RLock()
+	proj := s.animProj.Clone()
+	s.mu.RUnlock()
+	writeJSON(w, proj)
+}
+
+func (s *zoomServer) handleAnimSetProject(w http.ResponseWriter, r *http.Request) {
+	var proj anim.Project
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&proj); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	proj.Normalize()
+	s.mu.Lock()
+	s.animProj = proj.Clone()
+	s.mu.Unlock()
+	writeJSON(w, proj)
+}
+
+func (s *zoomServer) handleAnimAutoFocus(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		CX   float64 `json:"cx"`
+		CY   float64 `json:"cy"`
+		Zoom float64 `json:"zoom"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	zoom := clampRange(req.Zoom, 0.25, 1e12)
+	vp := farm.ViewportFromCenter(req.CX, req.CY, zoom)
+
+	s.mu.RLock()
+	plan := s.plan
+	src := s.currentSourceLocked()
+	col := s.colorizer
+	s.mu.RUnlock()
+
+	cx, cy := plan.FindFocusPoint(vp, 32, src, col)
+	writeJSON(w, map[string]float64{"cx": cx, "cy": cy})
+}
+
+func (s *zoomServer) handleAnimFrame(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	tSec := parseFloat(q.Get("t"), 0)
+	width := int(clampRange(float64(parseInt(q.Get("w"), 800)), 64, 4096))
+	height := int(clampRange(float64(parseInt(q.Get("h"), 600)), 64, 4096))
+	draft := q.Has("draft")
+
+	s.mu.RLock()
+	plan := s.plan
+	proj := s.animProj.Clone()
+	var imgSrc farm.ContinuousSource
+	if s.imgFrame != nil {
+		imgSrc = farm.BilinearFrameSource{Frame: s.imgFrame}
+	}
+	s.mu.RUnlock()
+
+	fs := anim.Evaluate(proj, tSec, imgSrc)
+
+	select {
+	case s.sem <- struct{}{}:
+		defer func() { <-s.sem }()
+	case <-r.Context().Done():
+		return
+	}
+
+	start := time.Now()
+	frame, lod := plan.RenderFrame(farm.RenderOptions{
+		Width:      width,
+		Height:     height,
+		Viewport:   fs.Viewport,
+		Source:     fs.Source,
+		Colorizer:  fs.Colorizer,
+		ColorizerB: fs.ColorizerB,
+		ColorMix:   fs.ColorMix,
+		SmoothLOD:  proj.SmoothLOD,
+		SSAA:       proj.SSAA && !draft,
+	})
+	var buf bytes.Buffer
+	if err := encodeFastPNG(&buf, frame.Image()); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	elapsed := time.Since(start)
+
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Fractal-Level", strconv.Itoa(int(math.Ceil(lod))))
+	w.Header().Set("X-Render-Ms", fmt.Sprintf("%.1f", float64(elapsed.Microseconds())/1000.0))
+	w.Header().Set("X-Anim-CX", fmt.Sprintf("%.10g", fs.CX))
+	w.Header().Set("X-Anim-CY", fmt.Sprintf("%.10g", fs.CY))
+	w.Header().Set("X-Anim-Zoom", fmt.Sprintf("%.10g", fs.Zoom))
+	w.Write(buf.Bytes())
+}
+
+func (s *zoomServer) handleAnimStartRender(w http.ResponseWriter, r *http.Request) {
+	var req anim.RenderRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	s.mu.Lock()
+	if req.Project != nil {
+		req.Project.Normalize()
+		s.animProj = req.Project.Clone()
+	}
+	proj := s.animProj.Clone()
+	plan := s.plan
+	var imgSrc farm.ContinuousSource
+	if s.imgFrame != nil {
+		imgSrc = farm.BilinearFrameSource{Frame: s.imgFrame}
+	}
+	s.mu.Unlock()
+
+	if err := s.animRun.Start(plan, proj, imgSrc, req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, s.animRun.Status())
+}
+
+func (s *zoomServer) handleAnimRenderStatus(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, s.animRun.Status())
+}
+
+func (s *zoomServer) handleAnimRenderCancel(w http.ResponseWriter, _ *http.Request) {
+	s.animRun.Cancel()
+	writeJSON(w, s.animRun.Status())
+}
+
+func (s *zoomServer) handleAnimRenderDownload(w http.ResponseWriter, r *http.Request) {
+	f, filename, ctype, modTime, err := s.animRun.OpenOutput()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	defer f.Close()
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	http.ServeContent(w, r, filename, modTime, f)
 }
 
 func parseFloat(s string, def float64) float64 {

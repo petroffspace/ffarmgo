@@ -34,6 +34,7 @@ type Engine struct {
 	FractalPlasma bool
 	ContinuousSrc ContinuousSource
 	fractalLevel  int
+	fractalLOD    float64
 
 	// Workers is how many goroutines evaluate a strip's pixels: 0 picks
 	// GOMAXPROCS for strips of 65536 pixels or more and 1 below that.

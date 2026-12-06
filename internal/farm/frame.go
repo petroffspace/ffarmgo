@@ -85,6 +85,18 @@ func (f *Frame) Image() image.Image {
 	}
 	if f.Planes == f.Channels { // opaque: plain RGB
 		img := image.NewRGBA(image.Rect(0, 0, f.W, f.H))
+		if f.Channels == 3 {
+			n := f.W * f.H
+			src := f.Pix
+			dst := img.Pix
+			for i, j := 0, 0; i < n*3; i, j = i+3, j+4 {
+				dst[j] = src[i]
+				dst[j+1] = src[i+1]
+				dst[j+2] = src[i+2]
+				dst[j+3] = 255
+			}
+			return img
+		}
 		for y := 0; y < f.H; y++ {
 			for x := 0; x < f.W; x++ {
 				p := f.at(x, y)
@@ -94,6 +106,10 @@ func (f *Frame) Image() image.Image {
 		return img
 	}
 	img := image.NewNRGBA(image.Rect(0, 0, f.W, f.H))
+	if f.Channels == 3 && f.Planes == 4 {
+		copy(img.Pix, f.Pix)
+		return img
+	}
 	for y := 0; y < f.H; y++ {
 		for x := 0; x < f.W; x++ {
 			p := f.at(x, y)

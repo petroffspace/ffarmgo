@@ -171,6 +171,12 @@ func ShapedDraw(next31 func() uint32, offset, scale float64) float64 {
 	return float64(scale*table[u]) + offset // FMUL scale, FADD offset; no fused multiply-add
 }
 
+// ShapeU15 returns scale * Shape(u & 0x7FFF) without closure allocation.
+func ShapeU15(u uint32, scale float64) float64 {
+	tableOnce.Do(fillTable)
+	return float64(scale * table[u&0x7FFF])
+}
+
 // Shape depends only on the 15-bit draw, and the extended-precision
 // transcendentals are slow, so ShapedDraw reads a precomputed table.
 var (

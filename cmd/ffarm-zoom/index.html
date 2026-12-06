@@ -98,6 +98,35 @@ input[type=number] { width: 76px; padding: 5px 7px; font-variant-numeric: tabula
 .swatch:not(.on) { opacity: .28; }
 
 .hint { font-size: 12px; color: var(--muted); margin: 4px 0 0; line-height: 1.45; }
+.main-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.anim-card { display: flex; flex-direction: column; gap: 10px; }
+.anim-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.anim-head h2 { font-size: 15px; margin: 0; }
+.anim-body { display: flex; flex-direction: column; gap: 10px; }
+.kf-strip { display: flex; gap: 8px; overflow-x: auto; padding: 4px 2px 6px; min-height: 106px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.kf-empty { color: var(--muted); font-size: 12px; margin: auto; padding: 14px; text-align: center; }
+.kf-card { flex: 0 0 132px; background: var(--panel); border: 2px solid var(--line); border-radius: 8px;
+  padding: 5px; cursor: pointer; display: flex; flex-direction: column; gap: 4px; font-size: 11px; }
+.kf-card.sel { border-color: var(--sel); }
+.kf-card img { width: 100%; height: 64px; object-fit: cover; border-radius: 4px; background: var(--bg); display: block; }
+.kf-card .kf-row { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.kf-card input[type=number] { width: 54px; padding: 2px 4px; font-size: 11px; }
+.kf-card .kf-tag { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.timeline-wrap { position: relative; padding: 10px 0 2px; }
+.timeline-markers { position: relative; height: 12px; margin: 0 6px; }
+.kf-mark { position: absolute; top: 1px; width: 9px; height: 9px; transform: translateX(-50%) rotate(45deg);
+  background: var(--accent); border: 1px solid var(--panel); cursor: pointer; }
+.kf-mark.sel { background: var(--sel); }
+.timeline-wrap input[type=range] { width: 100%; accent-color: var(--accent); margin: 0; }
+.anim-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px 12px;
+  font-size: 12px; color: var(--muted); align-items: end; }
+.anim-grid label { display: flex; flex-direction: column; gap: 3px; }
+.anim-grid label.inline { flex-direction: row; align-items: center; gap: 6px; padding-bottom: 5px; color: var(--ink); }
+.anim-export { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px;
+  padding-top: 8px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.anim-export progress { flex: 1 1 180px; height: 10px; accent-color: var(--accent); }
+.anim-status { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--dislike);
   color: #fff; padding: 8px 14px; border-radius: 6px; display: none; z-index: 99; }
 </style>
@@ -133,6 +162,7 @@ input[type=number] { width: 76px; padding: 5px 7px; font-variant-numeric: tabula
 </header>
 
 <div class="layout">
+  <div class="main-col">
   <section class="card stage-card">
     <div class="toolbar">
       <button id="zoomIn" title="Zoom in 2× (+)">Zoom In 2×</button>
@@ -158,6 +188,108 @@ input[type=number] { width: 76px; padding: 5px 7px; font-variant-numeric: tabula
       <span class="hint">Drag = select area to zoom · Space+drag = pan · Click = 2× in · Shift/Right-click = 2× out · Wheel = zoom</span>
     </form>
   </section>
+
+  <section class="card anim-card">
+    <div class="anim-head">
+      <h2>Animation Studio</h2>
+      <span class="badge" id="animCount">0 keyframes</span>
+      <label>Duration (s) <input type="number" id="animDur" min="0.5" max="600" step="0.5" value="6"></label>
+      <label>FPS
+        <select id="animFPS">
+          <option value="24">24</option>
+          <option value="30" selected>30</option>
+          <option value="60">60</option>
+        </select>
+      </label>
+      <div class="spacer"></div>
+      <button id="animSaveBtn" type="button">Save JSON</button>
+      <label class="btn">Load JSON<input type="file" id="animLoadInput" accept=".json,application/json"></label>
+      <button id="animToggleBtn" type="button">Collapse</button>
+    </div>
+
+    <div class="anim-body" id="animBody">
+      <div class="toolbar">
+        <button id="kfAddBtn" class="primary" type="button">Add Keyframe</button>
+        <button id="kfUpdateBtn" type="button" disabled>Update Selected</button>
+        <button id="kfDupBtn" type="button" disabled>Duplicate</button>
+        <button id="kfDelBtn" type="button" disabled>Delete</button>
+        <button id="autoFocusBtn" type="button" title="Snap center onto peak local fractal detail">Auto-Focus</button>
+        <div class="spacer"></div>
+        <button id="animPlayBtn" type="button" disabled>Play Preview</button>
+        <button id="animStopBtn" type="button" disabled>Stop</button>
+        <span class="readout" id="animTimeVal"><b>0.00s</b> / 6.00s</span>
+      </div>
+
+      <div class="timeline-wrap">
+        <div class="timeline-markers" id="kfMarkers"></div>
+        <input type="range" id="animScrub" min="0" max="6" step="0.01" value="0">
+      </div>
+
+      <div class="kf-strip" id="kfStrip">
+        <div class="kf-empty">Navigate to a starting view and click <b>Add Keyframe</b>, then zoom/recolor and add more keyframes.</div>
+      </div>
+
+      <div class="anim-grid">
+        <label>Camera Motion
+          <select id="animCamMode">
+            <option value="autofocus" selected>Hyperbolic Auto-Focus</option>
+            <option value="spline">Smooth Spline</option>
+            <option value="linear">Linear</option>
+          </select>
+        </label>
+        <label>Easing
+          <select id="animEasing">
+            <option value="easeInOut" selected>Ease In-Out</option>
+            <option value="linear">Linear</option>
+            <option value="catmullRom">Catmull-Rom</option>
+          </select>
+        </label>
+        <label>Phase Drift (cycles/s)
+          <input type="number" id="animPhaseDrift" step="0.05" value="0">
+        </label>
+        <label>Gradient Spin (°/s)
+          <input type="number" id="animGradSpin" step="5" value="0">
+        </label>
+        <label class="inline"><input type="checkbox" id="animSmoothLOD" checked> Smooth Fractal LOD</label>
+        <label class="inline"><input type="checkbox" id="animSSAA"> 2× Anti-Aliasing (SSAA)</label>
+        <label class="inline"><input type="checkbox" id="animLoop"> Loop</label>
+      </div>
+
+      <div class="anim-export">
+        <label>Resolution
+          <select id="animRes">
+            <option value="640x360">640×360</option>
+            <option value="1280x720" selected>1280×720 (720p)</option>
+            <option value="1920x1080">1920×1080 (1080p)</option>
+            <option value="2560x1440">2560×1440 (1440p)</option>
+            <option value="3840x2160">3840×2160 (4K)</option>
+            <option value="match">Match Canvas</option>
+          </select>
+        </label>
+        <label>Format
+          <select id="animFmt">
+            <option value="mp4" selected>MP4 (H.264)</option>
+            <option value="webm">WebM (VP9)</option>
+            <option value="gif">GIF</option>
+            <option value="zip">PNG Sequence (.zip)</option>
+          </select>
+        </label>
+        <label>Quality
+          <select id="animCRF">
+            <option value="16">High (CRF 16)</option>
+            <option value="18" selected>Balanced (CRF 18)</option>
+            <option value="22">Compact (CRF 22)</option>
+          </select>
+        </label>
+        <button id="animRenderBtn" class="primary" type="button" disabled>Render Video</button>
+        <button id="animCancelBtn" type="button" hidden>Cancel</button>
+        <a id="animDownloadBtn" class="btn" href="/api/anim/render/download" hidden>Download</a>
+        <progress id="animProg" max="1" value="0" hidden></progress>
+        <span class="anim-status" id="animStatus"></span>
+      </div>
+    </div>
+  </section>
+  </div>
 
   <aside class="side">
     <section class="card">
@@ -373,6 +505,7 @@ const state = {
   activeColors: new Set(),
   abort: null,
   objURL: null,
+  objURLOwned: false,
   wheelTimer: null,
 };
 
@@ -451,8 +584,9 @@ async function renderView() {
     const url = URL.createObjectURL(blob);
     const img = $('#viewImg');
     img.style.transform = '';
-    if (state.objURL) URL.revokeObjectURL(state.objURL);
+    if (state.objURL && state.objURLOwned) URL.revokeObjectURL(state.objURL);
     state.objURL = url;
+    state.objURLOwned = true;
     img.src = url;
     state.level = isNaN(lvl) ? state.level : lvl;
     state.ms = isNaN(ms) ? 0 : ms;
@@ -465,8 +599,13 @@ async function renderView() {
 }
 
 function applyServerState(s, rerender = true) {
+  const prev = state.server;
+  const filterChanged = !prev || prev.filterName !== s.filterName || prev.seed !== s.seed || prev.cell !== s.cell;
   state.server = s;
   state.rev = s.rev;
+  if (filterChanged && typeof clearAnimCaches === 'function') {
+    clearAnimCaches();
+  }
 
   $('#filterMeta').innerHTML =
     `<span>File: <b>${esc(s.filterName)}</b></span>` +
@@ -578,14 +717,18 @@ function renderSwatches(palette) {
   }
 }
 
-async function postJSON(url, body) {
+async function postJSON(url, body, rerender = true) {
   const r = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
   if (!r.ok) { toast((await r.text()).trim() || r.statusText); return; }
-  applyServerState(await r.json());
+  applyServerState(await r.json(), rerender);
+}
+
+function postJSONQuiet(url, body) {
+  return postJSON(url, body, false);
 }
 
 function updateGradient(payload) {
@@ -925,7 +1068,504 @@ function esc(s) {
   const r = await fetch('/api/state');
   if (!r.ok) { toast('Failed to load initial state'); return; }
   applyServerState(await r.json(), true);
+  await initAnimStudio();
 })();
+
+// ---- Animation Studio ----
+
+const animState = {
+  proj: {
+    version: 1, fps: 30, duration: 6, loop: false,
+    cameraMode: 'autofocus', easing: 'easeInOut',
+    phaseDrift: 0, gradSpinDeg: 0, smoothLOD: true, ssaa: false,
+    keyframes: [],
+  },
+  projRev: 0,
+  selectedId: null,
+  playTime: 0,
+  playing: false,
+  playTimer: null,
+  pollTimer: null,
+  scrubTimer: null,
+  thumbs: {},
+  draftCache: new Map(),
+};
+
+function clearDraftCache() {
+  for (const entry of animState.draftCache.values()) {
+    if (entry && entry.url) {
+      if (state.objURL === entry.url) {
+        state.objURLOwned = true;
+      } else {
+        URL.revokeObjectURL(entry.url);
+      }
+    }
+  }
+  animState.draftCache.clear();
+}
+
+function clearAnimCaches() {
+  animState.projRev++;
+  animState.thumbs = {};
+  clearDraftCache();
+  const dlBtn = $('#animDownloadBtn');
+  if (dlBtn) dlBtn.hidden = true;
+}
+
+function makeId() {
+  return 'kf_' + Math.random().toString(36).slice(2, 9);
+}
+
+function captureKeyframe(time) {
+  const s = state.server || {};
+  return {
+    id: makeId(),
+    time: Number(time.toFixed(2)),
+    cx: state.cx,
+    cy: state.cy,
+    zoom: state.zoom,
+    colorizer: structuredClone(s.colorizer || { mode: 'none', palette: 'ultra', cycles: 3, phase: 0, relief: 1 }),
+    sourceMode: s.sourceMode || 'gradient',
+    gradient: structuredClone(s.gradient || {}),
+    mandelbrot: structuredClone(s.mandelbrot || {}),
+  };
+}
+
+async function initAnimStudio() {
+  if (state.server && !state.server.ffmpegAvailable) {
+    $('#animFmt').value = 'zip';
+  }
+  const r = await fetch('/api/anim/project');
+  if (r.ok) {
+    const p = await r.json();
+    if (p && p.version) {
+      animState.proj = p;
+      animState.proj.keyframes = animState.proj.keyframes || [];
+    }
+  }
+  syncAnimUI();
+  pollRenderStatus();
+}
+
+async function syncProjectToServer() {
+  animState.proj.keyframes.sort((a, b) => a.time - b.time);
+  clearAnimCaches();
+  const r = await fetch('/api/anim/project', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(animState.proj),
+  });
+  if (!r.ok) { toast((await r.text()).trim() || r.statusText); return; }
+  animState.proj = await r.json();
+  animState.proj.keyframes = animState.proj.keyframes || [];
+  syncAnimUI();
+}
+
+function syncAnimUI() {
+  const p = animState.proj;
+  const kfs = p.keyframes || [];
+  $('#animCount').textContent = `${kfs.length} keyframe${kfs.length === 1 ? '' : 's'}`;
+  $('#animDur').value = String(p.duration);
+  $('#animFPS').value = String(p.fps);
+  $('#animCamMode').value = p.cameraMode;
+  $('#animEasing').value = p.easing;
+  $('#animPhaseDrift').value = String(p.phaseDrift || 0);
+  $('#animGradSpin').value = String(p.gradSpinDeg || 0);
+  $('#animSmoothLOD').checked = !!p.smoothLOD;
+  $('#animSSAA').checked = !!p.ssaa;
+  $('#animLoop').checked = !!p.loop;
+
+  const scrub = $('#animScrub');
+  scrub.max = String(p.duration);
+  animState.playTime = Math.max(0, Math.min(p.duration, animState.playTime));
+  scrub.value = String(animState.playTime);
+  $('#animTimeVal').innerHTML = `<b>${animState.playTime.toFixed(2)}s</b> / ${Number(p.duration).toFixed(2)}s`;
+
+  const hasSel = !!kfs.find(k => k.id === animState.selectedId);
+  $('#kfUpdateBtn').disabled = !hasSel;
+  $('#kfDupBtn').disabled = !hasSel;
+  $('#kfDelBtn').disabled = !hasSel;
+  $('#animPlayBtn').disabled = kfs.length < 2;
+  $('#animStopBtn').disabled = kfs.length < 2;
+  $('#animRenderBtn').disabled = kfs.length < 1;
+
+  // Timeline markers
+  const markers = $('#kfMarkers');
+  markers.innerHTML = '';
+  for (const k of kfs) {
+    const pct = p.duration > 0 ? Math.max(0, Math.min(100, (k.time / p.duration) * 100)) : 0;
+    const m = document.createElement('div');
+    m.className = 'kf-mark' + (k.id === animState.selectedId ? ' sel' : '');
+    m.style.left = pct + '%';
+    m.title = `${k.time.toFixed(2)}s · ${fmtZoom(k.zoom)}`;
+    m.onclick = () => selectKeyframe(k.id);
+    markers.appendChild(m);
+  }
+
+  // Keyframe strip
+  const strip = $('#kfStrip');
+  if (kfs.length === 0) {
+    strip.innerHTML = '<div class="kf-empty">Navigate to a starting view and click <b>Add Keyframe</b>, then zoom/recolor and add more keyframes.</div>';
+    return;
+  }
+  strip.innerHTML = '';
+  for (const k of kfs) {
+    const card = document.createElement('div');
+    card.className = 'kf-card' + (k.id === animState.selectedId ? ' sel' : '');
+    const thumbURL = animState.thumbs[k.id] ||
+      `/api/anim/frame.png?t=${k.time.toFixed(4)}&w=120&h=80&draft=1&v=${animState.projRev}`;
+    animState.thumbs[k.id] = thumbURL;
+    const tag = k.colorizer && k.colorizer.mode !== 'none'
+      ? `${k.colorizer.mode} · ${k.colorizer.palette}`
+      : `${k.sourceMode}`;
+    card.innerHTML = `
+      <img src="${thumbURL}" alt="Keyframe">
+      <div class="kf-row">
+        <input type="number" step="0.1" min="0" max="600" value="${k.time.toFixed(2)}" title="Keyframe time (s)">
+        <span>${fmtZoom(k.zoom)}</span>
+      </div>
+      <div class="kf-tag">${esc(tag)}</div>`;
+    const timeIn = card.querySelector('input');
+    timeIn.onclick = (e) => e.stopPropagation();
+    timeIn.onchange = () => {
+      k.time = Math.max(0, Math.min(p.duration, parseFloat(timeIn.value) || 0));
+      syncProjectToServer();
+    };
+    card.onclick = () => selectKeyframe(k.id);
+    strip.appendChild(card);
+  }
+}
+
+async function selectKeyframe(id) {
+  const kf = animState.proj.keyframes.find(k => k.id === id);
+  if (!kf) return;
+  animState.selectedId = id;
+  animState.playTime = kf.time;
+  state.cx = kf.cx;
+  state.cy = kf.cy;
+  state.zoom = kf.zoom;
+
+  // Apply keyframe's colorizer and source quietly, then render once.
+  if (kf.colorizer) await postJSONQuiet('/api/colorizer', kf.colorizer);
+  if (kf.sourceMode === 'gradient' && kf.gradient) {
+    await postJSONQuiet('/api/source/gradient', {
+      style: kf.gradient.style,
+      stops: kf.gradient.stops,
+      angle: kf.gradient.angle,
+      scale: kf.gradient.scale,
+      cx: kf.gradient.cx,
+      cy: kf.gradient.cy,
+      seed: kf.gradient.seed,
+      colors: kf.gradient.colors,
+    });
+  } else if (kf.sourceMode === 'mandelbrot' && kf.mandelbrot) {
+    await postJSONQuiet('/api/source/mandelbrot', kf.mandelbrot);
+  } else if (kf.sourceMode === 'image' && state.server && state.server.imageName) {
+    await postJSONQuiet('/api/source/mode', { mode: 'image' });
+  }
+  updateNavUI();
+  renderView();
+  syncAnimUI();
+}
+
+$('#animToggleBtn').onclick = () => {
+  const b = $('#animBody');
+  b.hidden = !b.hidden;
+  $('#animToggleBtn').textContent = b.hidden ? 'Expand' : 'Collapse';
+};
+
+$('#kfAddBtn').onclick = () => {
+  const kfs = animState.proj.keyframes;
+  let t = 0;
+  if (kfs.length > 0) {
+    const lastT = kfs[kfs.length - 1].time;
+    t = Math.min(animState.proj.duration, lastT + 2.0);
+    if (t <= lastT + 0.05) {
+      animState.proj.duration = Number((lastT + 2.0).toFixed(2));
+      t = animState.proj.duration;
+    }
+  }
+  const kf = captureKeyframe(t);
+  kfs.push(kf);
+  animState.selectedId = kf.id;
+  animState.playTime = kf.time;
+  syncProjectToServer();
+};
+
+$('#kfUpdateBtn').onclick = () => {
+  const idx = animState.proj.keyframes.findIndex(k => k.id === animState.selectedId);
+  if (idx < 0) return;
+  const updated = captureKeyframe(animState.proj.keyframes[idx].time);
+  updated.id = animState.selectedId;
+  animState.proj.keyframes[idx] = updated;
+  delete animState.thumbs[updated.id];
+  syncProjectToServer();
+};
+
+$('#kfDupBtn').onclick = () => {
+  const kfs = animState.proj.keyframes;
+  const idx = kfs.findIndex(k => k.id === animState.selectedId);
+  if (idx < 0) return;
+  const src = kfs[idx];
+  const dup = structuredClone(src);
+  dup.id = makeId();
+  if (idx+1 < kfs.length && kfs[idx+1].time > src.time+0.02) {
+    dup.time = Number(((src.time + kfs[idx+1].time) * 0.5).toFixed(2));
+  } else {
+    let t = src.time + 1.0;
+    if (t > animState.proj.duration) {
+      animState.proj.duration = Number(t.toFixed(2));
+    }
+    dup.time = Number(t.toFixed(2));
+  }
+  kfs.push(dup);
+  animState.selectedId = dup.id;
+  syncProjectToServer();
+};
+
+$('#kfDelBtn').onclick = () => {
+  animState.proj.keyframes = animState.proj.keyframes.filter(k => k.id !== animState.selectedId);
+  delete animState.thumbs[animState.selectedId];
+  animState.selectedId = animState.proj.keyframes[0]?.id || null;
+  syncProjectToServer();
+};
+
+$('#autoFocusBtn').onclick = async () => {
+  const r = await fetch('/api/anim/autofocus', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ cx: state.cx, cy: state.cy, zoom: state.zoom }),
+  });
+  if (!r.ok) { toast((await r.text()).trim() || r.statusText); return; }
+  const pt = await r.json();
+  pushView(pt.cx, pt.cy, state.zoom);
+};
+
+async function renderTimelineAt(tSec, draft = true) {
+  animState.playTime = tSec;
+  $('#animScrub').value = String(tSec);
+  $('#animTimeVal').innerHTML = `<b>${tSec.toFixed(2)}s</b> / ${Number(animState.proj.duration).toFixed(2)}s`;
+
+  const w = draft ? Math.min(state.w, 480) : state.w;
+  const h = draft ? Math.min(state.h, 360) : state.h;
+  const cacheKey = `${tSec.toFixed(3)}|${w}x${h}|${animState.projRev}`;
+
+  if (draft) {
+    const cached = animState.draftCache.get(cacheKey);
+    if (cached) {
+      if (state.objURL && state.objURLOwned) URL.revokeObjectURL(state.objURL);
+      const img = $('#viewImg');
+      img.style.transform = '';
+      state.objURL = cached.url;
+      state.objURLOwned = false;
+      img.src = cached.url;
+      if (!isNaN(cached.cx)) state.cx = cached.cx;
+      if (!isNaN(cached.cy)) state.cy = cached.cy;
+      if (!isNaN(cached.zoom)) state.zoom = cached.zoom;
+      if (!isNaN(cached.level)) state.level = cached.level;
+      state.ms = 0;
+      updateNavUI();
+      return;
+    }
+  }
+
+  const url = `/api/anim/frame.png?t=${tSec.toFixed(4)}&w=${w}&h=${h}${draft ? '&draft=1' : ''}`;
+
+  if (state.abort) state.abort.abort();
+  const ac = new AbortController();
+  state.abort = ac;
+  $('#renderPill').hidden = false;
+  try {
+    const resp = await fetch(url, { signal: ac.signal });
+    if (!resp.ok) return;
+    const blob = await resp.blob();
+    if (ac.signal.aborted) return;
+    const obj = URL.createObjectURL(blob);
+    const img = $('#viewImg');
+    img.style.transform = '';
+    if (state.objURL && state.objURLOwned) URL.revokeObjectURL(state.objURL);
+    state.objURL = obj;
+    const acx = parseFloat(resp.headers.get('X-Anim-CX') || '');
+    const acy = parseFloat(resp.headers.get('X-Anim-CY') || '');
+    const az = parseFloat(resp.headers.get('X-Anim-Zoom') || '');
+    const lvl = parseInt(resp.headers.get('X-Fractal-Level') || '', 10);
+    const ms = parseFloat(resp.headers.get('X-Render-Ms') || '');
+    if (draft) {
+      if (animState.draftCache.size >= 240) {
+        const oldestKey = animState.draftCache.keys().next().value;
+        const oldest = animState.draftCache.get(oldestKey);
+        animState.draftCache.delete(oldestKey);
+        if (oldest && oldest.url && state.objURL !== oldest.url) {
+          URL.revokeObjectURL(oldest.url);
+        }
+      }
+      animState.draftCache.set(cacheKey, { url: obj, cx: acx, cy: acy, zoom: az, level: lvl });
+      state.objURLOwned = false;
+    } else {
+      state.objURLOwned = true;
+    }
+    img.src = obj;
+    if (!isNaN(acx)) state.cx = acx;
+    if (!isNaN(acy)) state.cy = acy;
+    if (!isNaN(az)) state.zoom = az;
+    if (!isNaN(lvl)) state.level = lvl;
+    if (!isNaN(ms)) state.ms = ms;
+    updateNavUI();
+  } catch (err) {
+    if (err.name !== 'AbortError') toast(err.message);
+  } finally {
+    if (state.abort === ac) $('#renderPill').hidden = true;
+  }
+}
+
+$('#animScrub').oninput = () => {
+  stopAnimPlayback();
+  const t = parseFloat($('#animScrub').value) || 0;
+  animState.playTime = t;
+  $('#animTimeVal').innerHTML = `<b>${t.toFixed(2)}s</b> / ${Number(animState.proj.duration).toFixed(2)}s`;
+  clearTimeout(animState.scrubTimer);
+  animState.scrubTimer = setTimeout(() => renderTimelineAt(t, true), 40);
+};
+$('#animScrub').onchange = () => {
+  renderTimelineAt(parseFloat($('#animScrub').value) || 0, false);
+};
+
+function stopAnimPlayback() {
+  animState.playing = false;
+  clearTimeout(animState.playTimer);
+  $('#animPlayBtn').textContent = 'Play Preview';
+}
+
+async function stepPlayback() {
+  if (!animState.playing) return;
+  const dur = animState.proj.duration;
+  const fps = Math.min(15, animState.proj.fps || 30);
+  const dt = 1.0 / fps;
+  let nextT = animState.playTime + dt;
+  if (nextT > dur) {
+    if (animState.proj.loop) nextT = 0;
+    else { stopAnimPlayback(); return; }
+  }
+  const t0 = performance.now();
+  await renderTimelineAt(nextT, true);
+  const elapsed = performance.now() - t0;
+  if (animState.playing) {
+    animState.playTimer = setTimeout(stepPlayback, Math.max(10, dt*1000 - elapsed));
+  }
+}
+
+$('#animPlayBtn').onclick = () => {
+  if (animState.playing) { stopAnimPlayback(); return; }
+  animState.playing = true;
+  $('#animPlayBtn').textContent = 'Pause';
+  if (animState.playTime >= animState.proj.duration) animState.playTime = 0;
+  stepPlayback();
+};
+$('#animStopBtn').onclick = () => {
+  stopAnimPlayback();
+  renderTimelineAt(0, false);
+};
+
+for (const [sel, fn] of [
+  ['#animDur', () => { animState.proj.duration = Math.max(0.5, parseFloat($('#animDur').value) || 6); }],
+  ['#animFPS', () => { animState.proj.fps = parseInt($('#animFPS').value, 10) || 30; }],
+  ['#animCamMode', () => { animState.proj.cameraMode = $('#animCamMode').value; }],
+  ['#animEasing', () => { animState.proj.easing = $('#animEasing').value; }],
+  ['#animPhaseDrift', () => { animState.proj.phaseDrift = parseFloat($('#animPhaseDrift').value) || 0; }],
+  ['#animGradSpin', () => { animState.proj.gradSpinDeg = parseFloat($('#animGradSpin').value) || 0; }],
+  ['#animSmoothLOD', () => { animState.proj.smoothLOD = $('#animSmoothLOD').checked; }],
+  ['#animSSAA', () => { animState.proj.ssaa = $('#animSSAA').checked; }],
+  ['#animLoop', () => { animState.proj.loop = $('#animLoop').checked; }],
+]) {
+  $(sel).onchange = () => { fn(); syncProjectToServer(); };
+}
+
+$('#animSaveBtn').onclick = () => {
+  const blob = new Blob([JSON.stringify(animState.proj, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'ffarm-zoom-project.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$('#animLoadInput').onchange = async (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  try {
+    const p = JSON.parse(await f.text());
+    animState.proj = p;
+    animState.selectedId = p.keyframes?.[0]?.id || null;
+    await syncProjectToServer();
+  } catch (err) {
+    toast('Invalid project JSON: ' + err.message);
+  }
+};
+
+$('#animRenderBtn').onclick = async () => {
+  const resVal = $('#animRes').value;
+  let w = state.w, h = state.h;
+  if (resVal !== 'match') [w, h] = resVal.split('x').map(Number);
+
+  const req = {
+    width: w,
+    height: h,
+    fps: animState.proj.fps,
+    format: $('#animFmt').value,
+    crf: parseInt($('#animCRF').value, 10) || 18,
+    smoothLOD: animState.proj.smoothLOD,
+    ssaa: animState.proj.ssaa,
+    project: animState.proj,
+  };
+  const r = await fetch('/api/anim/render', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(req),
+  });
+  if (!r.ok) { toast((await r.text()).trim() || r.statusText); return; }
+  $('#animDownloadBtn').hidden = true;
+  pollRenderStatus();
+};
+
+$('#animCancelBtn').onclick = () => fetch('/api/anim/render/cancel', { method: 'POST' });
+
+async function pollRenderStatus() {
+  clearTimeout(animState.pollTimer);
+  const r = await fetch('/api/anim/render/status');
+  if (!r.ok) return;
+  const st = await r.json();
+  const prog = $('#animProg');
+  const cancelBtn = $('#animCancelBtn');
+  const dlBtn = $('#animDownloadBtn');
+  const renderBtn = $('#animRenderBtn');
+  const statusEl = $('#animStatus');
+
+  if (st.state === 'running') {
+    prog.hidden = false;
+    prog.max = Math.max(1, st.total);
+    prog.value = st.frame;
+    cancelBtn.hidden = false;
+    renderBtn.disabled = true;
+    dlBtn.hidden = true;
+    statusEl.textContent = `Frame ${st.frame}/${st.total} · ${st.elapsedSec.toFixed(1)}s elapsed · ETA ${st.etaSec.toFixed(1)}s`;
+    animState.pollTimer = setTimeout(pollRenderStatus, 350);
+  } else {
+    prog.hidden = true;
+    cancelBtn.hidden = true;
+    renderBtn.disabled = (animState.proj.keyframes || []).length < 1;
+    if (st.state === 'done') {
+      dlBtn.hidden = false;
+      dlBtn.download = st.filename || 'ffarm-zoom-anim';
+      const mb = (st.sizeBytes / (1024 * 1024)).toFixed(2);
+      statusEl.textContent = `Done: ${st.filename} (${mb} MB, ${st.elapsedSec.toFixed(1)}s)`;
+    } else if (st.state === 'error') {
+      statusEl.textContent = 'Error: ' + st.error;
+      toast(st.error);
+    } else if (st.state === 'cancelled') {
+      statusEl.textContent = 'Cancelled';
+    }
+  }
+}
 </script>
 </body>
 </html>

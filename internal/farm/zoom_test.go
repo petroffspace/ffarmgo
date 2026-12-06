@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ffarmgo/internal/rng"
+	"ffarmgo/internal/shaper"
 )
 
 func TestFractalPlasmaTileSeams(t *testing.T) {
@@ -309,5 +310,126 @@ func TestMandelbrotSourceKindsAndColorings(t *testing.T) {
 	}
 	if len(distinct) < 6 {
 		t.Fatalf("deep zoom mandelbrot render has only %d distinct colors", len(distinct))
+	}
+}
+
+func TestSmoothLODContinuity(t *testing.T) {
+	t.Parallel()
+	e := NewEngine()
+	e.FractalPlasma = true
+	e.ContinuousSrc = RandomGradient(12, "linear", nil)
+	e.PlasmaN = 256
+	e.src = unitSource{}
+
+	muNode := ops[0].ctor(e, &growCtx{dims: Dims{256, 256}, rng: rng.FromState(10)}, TScalar, nil)
+	n := e.fractalFractCtor("rfract", 0, &growCtx{dims: Dims{256, 256}, rng: rng.FromState(777)}, TScalar, []*Node{muNode})
+
+	ctx := &Ctx{U: 0.37123, V: 0.61842}
+	e.fractalLevel = 10
+	e.fractalLOD = 0
+	evalFractalRfract(e, n, ctx)
+	exact10 := n.Val.D[0]
+
+	e.fractalLOD = 10.0
+	evalFractalRfract(e, n, ctx)
+	smooth10 := n.Val.D[0]
+	if exact10 != smooth10 {
+		t.Fatalf("lod 10.0 (%v) != exact level 10 (%v)", smooth10, exact10)
+	}
+
+	e.fractalLOD = 9.995
+	evalFractalRfract(e, n, ctx)
+	below10 := n.Val.D[0]
+
+	e.fractalLOD = 10.005
+	evalFractalRfract(e, n, ctx)
+	above10 := n.Val.D[0]
+
+	if math.Abs(above10-below10) > 0.02 {
+		t.Fatalf("smooth LOD jump across 10.0 too large: %v vs %v", below10, above10)
+	}
+}
+
+func TestGradientMorphColorizerBlendAndSSAA(t *testing.T) {
+	t.Parallel()
+
+	gA := RandomGradient(11, "linear", []string{"red", "blue"})
+	gA.Angle = 350 * math.Pi / 180
+	gB := RandomGradient(22, "radial", []string{"yellow", "cyan", "green", "violet", "black", "white"})
+	gB.Angle = 10 * math.Pi / 180
+
+	srcMid, specMid := InterpolateGradient(gA, gB, 0.5)
+	if len(specMid.Stops) < 2 {
+		t.Fatalf("expected >= 2 morphed stops, got %d", len(specMid.Stops))
+	}
+	// Shortest-arc midpoint between 350° and 10° should be near 360° (0° mod 2π).
+	normAngle := math.Mod(specMid.Angle, 2*math.Pi)
+	if normAngle < 0 {
+		normAngle += 2 * math.Pi
+	}
+	if math.Abs(normAngle) > 0.05 && math.Abs(normAngle-2*math.Pi) > 0.05 {
+		t.Fatalf("shortest-arc angle failed: got %v rad", normAngle)
+	}
+
+	r, g, b := srcMid.RGBAtUV(0.4, 0.6)
+	if math.IsNaN(r) || math.IsNaN(g) || math.IsNaN(b) {
+		t.Fatal("morphed gradient returned NaN")
+	}
+
+	f := loadRender(t)
+	zp := NewZoomPlan(f, srcMid)
+	vp := ViewportFromCenter(0.5, 0.5, 1)
+
+	fr, lod := zp.RenderFrame(RenderOptions{
+		Width:      64,
+		Height:     48,
+		Viewport:   vp,
+		Source:     srcMid,
+		Colorizer:  ColorizerSpec{Mode: "palette", Palette: "ultra", Cycles: 3, Phase: 0.1, Relief: 1},
+		ColorizerB: ColorizerSpec{Mode: "bump", Palette: "fire", Cycles: 3, Phase: 0.1, Relief: 1.5},
+		ColorMix:   0.5,
+		SmoothLOD:  true,
+		SSAA:       true,
+	})
+	if fr.W != 64 || fr.H != 48 || len(fr.Pix) != 64*48*3 || lod < 8 {
+		t.Fatalf("unexpected SSAA RenderFrame result: %dx%d len=%d lod=%v", fr.W, fr.H, len(fr.Pix), lod)
+	}
+
+	fx, fy := zp.FindFocusPoint(vp, 32, srcMid, ColorizerSpec{Mode: "palette", Palette: "ultra", Cycles: 3})
+	if fx < vp.U0 || fx > vp.U0+vp.DU || fy < vp.V0 || fy > vp.V0+vp.DV {
+		t.Fatalf("FindFocusPoint (%v, %v) outside viewport %+v", fx, fy, vp)
+	}
+}
+
+func TestShapeU15AndParallelColorizer(t *testing.T) {
+	t.Parallel()
+	for _, u := range []uint32{0, 1, 123, 16383, 16384, 32767, 0x7fffffff} {
+		want := shaper.ShapedDraw(func() uint32 { return u }, 0, 0.7071)
+		got := shaper.ShapeU15(u, 0.7071)
+		if got != want {
+			t.Fatalf("ShapeU15(%d) = %v, want %v", u, got, want)
+		}
+	}
+
+	const w, h = 280, 260
+	raw := make([]float64, w*h*3)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			i := (y*w + x) * 3
+			raw[i] = float64(x) / float64(w)
+			raw[i+1] = float64(y) / float64(h)
+			raw[i+2] = 0.5
+		}
+	}
+	for _, mode := range ColorizerModes {
+		if mode == "none" {
+			continue
+		}
+		spec := ColorizerSpec{Mode: mode, Palette: "aurora", Cycles: 3.5, Phase: 0.2, Relief: 1.4}
+		a := ApplyColorizer(raw, w, h, spec)
+		b := ApplyColorizer(raw, w, h, spec)
+		if !bytes.Equal(a.Pix, b.Pix) {
+			t.Fatalf("parallel ApplyColorizer(%s) not deterministic", mode)
+		}
 	}
 }

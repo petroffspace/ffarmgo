@@ -2,7 +2,11 @@ package farm
 
 import (
 	"math"
+	"runtime"
 	"strings"
+	"sync"
+
+	"ffarmgo/internal/x87"
 )
 
 // ColorPalettes lists the supported cyclic Mandelbrot color palettes.
@@ -268,62 +272,117 @@ func ApplyColorizer(raw []float64, w, h int, spec ColorizerSpec) *Frame {
 	hx, hy, hz = hx/hLen, hy/hLen, hz/hLen
 
 	out := &Frame{W: w, H: h, Planes: 3, Channels: 3, Pix: make([]byte, n*3)}
-	for y := 0; y < h; y++ {
-		ym := max(0, y-1)
-		yp := min(h-1, y+1)
-		for x := 0; x < w; x++ {
-			i := y*w + x
-			idx := i * 3
-			var rr, gg, bb float64
+	colorRowRange := func(ya, yb int) {
+		for y := ya; y < yb; y++ {
+			ym := max(0, y-1)
+			yp := min(h-1, y+1)
+			for x := 0; x < w; x++ {
+				i := y*w + x
+				idx := i * 3
+				var rr, gg, bb float64
 
-			switch mode {
-			case "cosine":
-				rr, gg, bb = SampleCosinePalette(spec.Palette, pot[i]*cycles+phase)
-			case "domain":
-				r0 := sanitizeFloat(raw[idx])
-				g0 := sanitizeFloat(raw[idx+1])
-				b0 := sanitizeFloat(raw[idx+2])
-				if math.Abs(r0-g0)+math.Abs(g0-b0) > 1e-6 {
-					angle := math.Atan2(g0-0.5, r0-0.5) / (2 * math.Pi)
-					mag := math.Hypot(r0-0.5, g0-0.5)
-					hue := angle*cycles + phase
-					val := 0.35 + 0.65*(0.5+0.5*math.Cos(2*math.Pi*(mag*cycles*2+b0)))
-					rr, gg, bb = hsvToRGB(hue, 0.85, val)
-				} else {
-					hue := pot[i]*cycles + phase
-					val := 0.45 + 0.55*(0.5+0.5*math.Sin(2*math.Pi*pot[i]*cycles*2))
-					rr, gg, bb = hsvToRGB(hue, 0.85, val)
+				switch mode {
+				case "cosine":
+					rr, gg, bb = SampleCosinePalette(spec.Palette, pot[i]*cycles+phase)
+				case "domain":
+					r0 := sanitizeFloat(raw[idx])
+					g0 := sanitizeFloat(raw[idx+1])
+					b0 := sanitizeFloat(raw[idx+2])
+					if math.Abs(r0-g0)+math.Abs(g0-b0) > 1e-6 {
+						angle := math.Atan2(g0-0.5, r0-0.5) / (2 * math.Pi)
+						mag := math.Hypot(r0-0.5, g0-0.5)
+						hue := angle*cycles + phase
+						val := 0.35 + 0.65*(0.5+0.5*math.Cos(2*math.Pi*(mag*cycles*2+b0)))
+						rr, gg, bb = hsvToRGB(hue, 0.85, val)
+					} else {
+						hue := pot[i]*cycles + phase
+						val := 0.45 + 0.55*(0.5+0.5*math.Sin(2*math.Pi*pot[i]*cycles*2))
+						rr, gg, bb = hsvToRGB(hue, 0.85, val)
+					}
+				case "stripes":
+					rr, gg, bb = SampleFractalPalette(spec.Palette, pot[i]*cycles+phase)
+					stripeAmp := clamp01(0.35 * relief)
+					mod := 1.0 - stripeAmp*(0.5-0.5*math.Cos(2*math.Pi*pot[i]*cycles*4))
+					rr, gg, bb = rr*mod, gg*mod, bb*mod
+				case "bump":
+					rr, gg, bb = SampleFractalPalette(spec.Palette, pot[i]*cycles+phase)
+					xm := max(0, x-1)
+					xp := min(w-1, x+1)
+					gx := (pot[y*w+xp] - pot[y*w+xm]) * 0.5
+					gy := (pot[yp*w+x] - pot[ym*w+x]) * 0.5
+					k := 18.0 * relief
+					nx, ny, nz := -gx*k, -gy*k, 1.0
+					nLen := math.Sqrt(nx*nx + ny*ny + nz*nz)
+					nx, ny, nz = nx/nLen, ny/nLen, nz/nLen
+					diff := max(0.0, nx*lx+ny*ly+nz*lz)
+					specDot := max(0.0, nx*hx+ny*hy+nz*hz)
+					specLight := math.Pow(specDot, 24.0) * 0.45 * min(relief, 2.0)
+					shade := 0.28 + 0.85*diff
+					rr = clamp01(rr*shade + specLight)
+					gg = clamp01(gg*shade + specLight)
+					bb = clamp01(bb*shade + specLight)
+				default: // "palette"
+					rr, gg, bb = SampleFractalPalette(spec.Palette, pot[i]*cycles+phase)
 				}
-			case "stripes":
-				rr, gg, bb = SampleFractalPalette(spec.Palette, pot[i]*cycles+phase)
-				stripeAmp := clamp01(0.35 * relief)
-				mod := 1.0 - stripeAmp*(0.5-0.5*math.Cos(2*math.Pi*pot[i]*cycles*4))
-				rr, gg, bb = rr*mod, gg*mod, bb*mod
-			case "bump":
-				rr, gg, bb = SampleFractalPalette(spec.Palette, pot[i]*cycles+phase)
-				xm := max(0, x-1)
-				xp := min(w-1, x+1)
-				gx := (pot[y*w+xp] - pot[y*w+xm]) * 0.5
-				gy := (pot[yp*w+x] - pot[ym*w+x]) * 0.5
-				k := 18.0 * relief
-				nx, ny, nz := -gx*k, -gy*k, 1.0
-				nLen := math.Sqrt(nx*nx + ny*ny + nz*nz)
-				nx, ny, nz = nx/nLen, ny/nLen, nz/nLen
-				diff := max(0.0, nx*lx+ny*ly+nz*lz)
-				specDot := max(0.0, nx*hx+ny*hy+nz*hz)
-				specLight := math.Pow(specDot, 24.0) * 0.45 * min(relief, 2.0)
-				shade := 0.28 + 0.85*diff
-				rr = clamp01(rr*shade + specLight)
-				gg = clamp01(gg*shade + specLight)
-				bb = clamp01(bb*shade + specLight)
-			default: // "palette"
-				rr, gg, bb = SampleFractalPalette(spec.Palette, pot[i]*cycles+phase)
-			}
 
-			out.Pix[idx] = uint8(clamp01(rr)*255 + 0.5)
-			out.Pix[idx+1] = uint8(clamp01(gg)*255 + 0.5)
-			out.Pix[idx+2] = uint8(clamp01(bb)*255 + 0.5)
+				out.Pix[idx] = uint8(clamp01(rr)*255 + 0.5)
+				out.Pix[idx+1] = uint8(clamp01(gg)*255 + 0.5)
+				out.Pix[idx+2] = uint8(clamp01(bb)*255 + 0.5)
+			}
 		}
+	}
+
+	workers := runtime.GOMAXPROCS(0)
+	if n < 1<<16 || h < 2 || workers <= 1 {
+		colorRowRange(0, h)
+		return out
+	}
+	workers = min(workers, h)
+	var wg sync.WaitGroup
+	for t := 0; t < workers; t++ {
+		ya := t * h / workers
+		yb := (t + 1) * h / workers
+		wg.Add(1)
+		go func(a, b int) {
+			defer wg.Done()
+			colorRowRange(a, b)
+		}(ya, yb)
+	}
+	wg.Wait()
+	return out
+}
+
+func encodeRawFrame(raw []float64, w, h int) *Frame {
+	n := w * h
+	out := &Frame{W: w, H: h, Planes: 3, Channels: 3, Pix: make([]byte, n*3)}
+	for i := 0; i < n*3; i++ {
+		out.Pix[i] = x87.Encode(raw[i])
+	}
+	return out
+}
+
+// ApplyColorizerBlend renders a smooth blend between two ColorizerSpec settings
+// from a single continuous float64 evaluation buffer.
+func ApplyColorizerBlend(raw []float64, w, h int, a, b ColorizerSpec, mix float64) *Frame {
+	mix = clamp01(mix)
+	renderOne := func(spec ColorizerSpec) *Frame {
+		if spec.Mode == "" || spec.Mode == "none" {
+			return encodeRawFrame(raw, w, h)
+		}
+		return ApplyColorizer(raw, w, h, spec)
+	}
+	if mix <= 1e-6 {
+		return renderOne(a)
+	}
+	if mix >= 1-1e-6 {
+		return renderOne(b)
+	}
+	fa := renderOne(a)
+	fb := renderOne(b)
+	inv := 1.0 - mix
+	out := &Frame{W: w, H: h, Planes: 3, Channels: 3, Pix: make([]byte, len(fa.Pix))}
+	for i := range out.Pix {
+		out.Pix[i] = uint8(float64(fa.Pix[i])*inv + float64(fb.Pix[i])*mix + 0.5)
 	}
 	return out
 }

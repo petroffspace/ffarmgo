@@ -13,7 +13,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
+	"ffarmgo/internal/anim"
 	"ffarmgo/internal/farm"
 )
 
@@ -187,6 +189,101 @@ func TestZoomServerEndpoints(t *testing.T) {
 	}
 	if img, err := png.Decode(bytes.NewReader(rec.Body.Bytes())); err != nil || img.Bounds().Dx() != 128 {
 		t.Fatalf("invalid colored mandelbrot render png: %v", err)
+	}
+}
+
+func TestAnimationStudioEndpoints(t *testing.T) {
+	s, err := newZoomServer("", -1)
+	if err != nil {
+		t.Fatalf("newZoomServer: %v", err)
+	}
+	h := s.routes()
+
+	// POST /api/anim/autofocus
+	afReq := httptest.NewRequest("POST", "/api/anim/autofocus", bytes.NewReader([]byte(`{"cx":0.5,"cy":0.5,"zoom":1}`)))
+	afReq.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, afReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("autofocus code=%d: %s", rec.Code, rec.Body.String())
+	}
+
+	// POST /api/anim/project
+	g0 := farm.RandomGradient(10, "linear", nil)
+	g1 := farm.RandomGradient(20, "diamond", nil)
+	proj := anim.DefaultProject()
+	proj.FPS = 4
+	proj.Duration = 1.0
+	proj.Keyframes = []anim.Keyframe{
+		{
+			ID: "kf1", Time: 0, CX: 0.5, CY: 0.5, Zoom: 1,
+			Colorizer: farm.ColorizerSpec{Mode: "palette", Palette: "ultra", Cycles: 2, Phase: 0, Relief: 1},
+			SourceMode: "gradient", Gradient: g0, Mandelbrot: farm.DefaultMandelbrot(),
+		},
+		{
+			ID: "kf2", Time: 1.0, CX: 0.55, CY: 0.45, Zoom: 8,
+			Colorizer: farm.ColorizerSpec{Mode: "cosine", Palette: "fire", Cycles: 5, Phase: 1.5, Relief: 1},
+			SourceMode: "gradient", Gradient: g1, Mandelbrot: farm.DefaultMandelbrot(),
+		},
+	}
+	pBytes, _ := json.Marshal(proj)
+	pReq := httptest.NewRequest("POST", "/api/anim/project", bytes.NewReader(pBytes))
+	pReq.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, pReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/anim/project code=%d: %s", rec.Code, rec.Body.String())
+	}
+
+	// GET /api/anim/frame.png
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/anim/frame.png?t=0.5&w=96&h=72&draft=1", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/anim/frame.png code=%d: %s", rec.Code, rec.Body.String())
+	}
+	if img, err := png.Decode(bytes.NewReader(rec.Body.Bytes())); err != nil || img.Bounds().Dx() != 96 {
+		t.Fatalf("invalid anim frame png: %v", err)
+	}
+
+	// POST /api/anim/render -> poll status -> GET /api/anim/render/download (4-frame zip)
+	rBody, _ := json.Marshal(anim.RenderRequest{Width: 64, Height: 48, FPS: 4, Format: "zip"})
+	rReq := httptest.NewRequest("POST", "/api/anim/render", bytes.NewReader(rBody))
+	rReq.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, rReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/anim/render code=%d: %s", rec.Code, rec.Body.String())
+	}
+
+	deadline := time.Now().Add(30 * time.Second)
+	done := false
+	for time.Now().Before(deadline) {
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/anim/render/status", nil))
+		var st anim.RenderProgress
+		if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+			t.Fatal(err)
+		}
+		if st.State == "done" {
+			done = true
+			break
+		}
+		if st.State == "error" {
+			t.Fatalf("render error: %s", st.Error)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !done {
+		t.Fatal("anim render timed out")
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/anim/render/download", nil))
+	if rec.Code != http.StatusOK || rec.Body.Len() == 0 {
+		t.Fatalf("download failed code=%d len=%d", rec.Code, rec.Body.Len())
+	}
+	if path, _, _, ok := s.animRun.Output(); ok {
+		_ = os.Remove(path)
 	}
 }
 

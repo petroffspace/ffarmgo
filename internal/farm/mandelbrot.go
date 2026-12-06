@@ -198,3 +198,46 @@ func (ms MandelbrotSpec) PreviewFrame(w, h int) *Frame {
 	}
 	return f
 }
+
+// InterpolateMandelbrot smoothly interpolates between two MandelbrotSpec states,
+// cross-fading via BlendedSource when kind, coloring, or palette differs.
+func InterpolateMandelbrot(a, b MandelbrotSpec, t float64) (ContinuousSource, MandelbrotSpec) {
+	t = clamp01(t)
+	sa := max(a.Scale, 1e-13)
+	sb := max(b.Scale, 1e-13)
+	scale := math.Exp(math.Log(sa)*(1-t) + math.Log(sb)*t)
+	iter := int(math.Round(float64(a.MaxIter)*(1-t) + float64(b.MaxIter)*t))
+
+	spec := MandelbrotSpec{
+		Kind:     a.Kind,
+		Coloring: a.Coloring,
+		Palette:  a.Palette,
+		CenterX:  a.CenterX + (b.CenterX-a.CenterX)*t,
+		CenterY:  a.CenterY + (b.CenterY-a.CenterY)*t,
+		Scale:    scale,
+		JuliaRe:  a.JuliaRe + (b.JuliaRe-a.JuliaRe)*t,
+		JuliaIm:  a.JuliaIm + (b.JuliaIm-a.JuliaIm)*t,
+		MaxIter:  iter,
+		Cycles:   a.Cycles + (b.Cycles-a.Cycles)*t,
+		Phase:    a.Phase + (b.Phase-a.Phase)*t,
+	}
+	if t >= 0.5 {
+		if b.Kind != "" {
+			spec.Kind = b.Kind
+		}
+		if b.Coloring != "" {
+			spec.Coloring = b.Coloring
+		}
+		if b.Palette != "" {
+			spec.Palette = b.Palette
+		}
+	}
+	if a.Kind == b.Kind && a.Coloring == b.Coloring && a.Palette == b.Palette {
+		return spec, spec
+	}
+	ma := spec
+	ma.Kind, ma.Coloring, ma.Palette = a.Kind, a.Coloring, a.Palette
+	mb := spec
+	mb.Kind, mb.Coloring, mb.Palette = b.Kind, b.Coloring, b.Palette
+	return BlendedSource{A: ma, B: mb, Alpha: t}, spec
+}
