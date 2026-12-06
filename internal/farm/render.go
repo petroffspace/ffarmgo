@@ -230,6 +230,8 @@ type stripPass struct {
 	w, h     int32
 	root     *Node
 	rootType int
+	vp       Viewport
+	rawOut   []float64
 }
 
 func (p *stripPass) maskAt(x, y int32) byte {
@@ -263,8 +265,13 @@ func (p *stripPass) rows(g *rng.Rand, ctx *Ctx, ya, yb int32, k int) bool {
 				}
 			}
 			ctx.IX, ctx.IY = x, y
-			ctx.U = float64(x) / float64(p.w) // FUN_10005410
-			ctx.V = float64(y) / float64(p.h)
+			if p.vp.DU != 0 && p.vp.DV != 0 {
+				ctx.U = p.vp.U0 + (float64(x)/float64(p.w))*p.vp.DU
+				ctx.V = p.vp.V0 + (float64(y)/float64(p.h))*p.vp.DV
+			} else {
+				ctx.U = float64(x) / float64(p.w) // FUN_10005410
+				ctx.V = float64(y) / float64(p.h)
+			}
 			before := g.Draws()
 			e.eval(root, ctx)
 			if k >= 0 && g.Draws()-before != k {
@@ -278,6 +285,15 @@ func (p *stripPass) rows(g *rng.Rand, ctx *Ctx, ya, yb int32, k int) bool {
 			}
 			// FUN_10004060 would convert HSV here when the flag is set;
 			// no operator ever sets it.
+			if p.rawOut != nil && p.mask == nil {
+				idx := (int(y)*int(p.w) + int(x)) * 3
+				if imageOut && !isScalarType(p.rootType) {
+					p.rawOut[idx], p.rawOut[idx+1], p.rawOut[idx+2] = v.D[0], v.D[1], v.D[2]
+				} else {
+					p.rawOut[idx], p.rawOut[idx+1], p.rawOut[idx+2] = v.D[0], v.D[0], v.D[0]
+				}
+				continue
+			}
 			o := p.out.at(int(x)+p.x0, int(y)+p.y0)
 			s := src.at(int(x)+p.x0, int(y)+p.y0)
 			for c := src.Planes - 1; c >= src.Channels; c-- {
@@ -347,7 +363,16 @@ func (e *Engine) renderParallel(p *stripPass, ctx *Ctx, n int) bool {
 	ws := make([]stripPass, n)
 	for i := range ws {
 		ws[i] = *p
-		ws[i].e = &Engine{perm: e.perm, PlasmaN: e.PlasmaN, src: e.src, Workers: 1}
+		ws[i].e = &Engine{
+			perm:          e.perm,
+			PlasmaN:       e.PlasmaN,
+			src:           e.src,
+			FractalPlasma: e.FractalPlasma,
+			ContinuousSrc: e.ContinuousSrc,
+			fractalLevel:  e.fractalLevel,
+			fractalLOD:    e.fractalLOD,
+			Workers:       1,
+		}
 		ws[i].root = cloneTree(p.root, map[*Node]*Node{})
 	}
 
@@ -393,8 +418,13 @@ func (e *Engine) renderParallel(p *stripPass, ctx *Ctx, n int) bool {
 	}
 	e.dither.Skip(uint64(before[p.h]) * uint64(k))
 	ctx.IX, ctx.IY = lastX, lastY
-	ctx.U = float64(lastX) / float64(p.w)
-	ctx.V = float64(lastY) / float64(p.h)
+	if p.vp.DU != 0 && p.vp.DV != 0 {
+		ctx.U = p.vp.U0 + (float64(lastX)/float64(p.w))*p.vp.DU
+		ctx.V = p.vp.V0 + (float64(lastY)/float64(p.h))*p.vp.DV
+	} else {
+		ctx.U = float64(lastX) / float64(p.w)
+		ctx.V = float64(lastY) / float64(p.h)
+	}
 	return true
 }
 
@@ -409,6 +439,7 @@ func cloneTree(n *Node, seen map[*Node]*Node) *Node {
 	}
 	c := *n
 	seen[n] = &c
+	c.tileCache = [2]tileCacheEntry{}
 	c.Args = append([]Value(nil), n.Args...)
 	c.Kids = make([]*Node, len(n.Kids))
 	for i, k := range n.Kids {

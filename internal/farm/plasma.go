@@ -19,6 +19,9 @@ var passDecay = math.Float64frombits(0x3FE6A09E5C65884E)
 // so it never advances the growth generator itself.
 func fractCtor(name string, mode int) func(*Engine, *growCtx, int, []*Node) *Node {
 	return func(e *Engine, g *growCtx, typ int, kids []*Node) *Node {
+		if e.FractalPlasma {
+			return e.fractalFractCtor(name, mode, g, typ, kids)
+		}
 		N := e.PlasmaN
 		fn := evalRfract
 		if mode == 1 {
@@ -78,6 +81,10 @@ type plasmaDesc struct {
 // plasma mirrors FUN_100065b0: diamond-square on a torus with random
 // displacement roughness^h · shape(u31), h = child(x, y).
 func (e *Engine) plasma(W, H int32, mode int, child *Node, r *rng.Rand, dims Dims) []byte {
+	return e.plasmaRaw(W, H, mode, child, r, dims).output()
+}
+
+func (e *Engine) plasmaRaw(W, H int32, mode int, child *Node, r *rng.Rand, dims Dims) *plasmaDesc {
 	p := &plasmaDesc{W: W, H: H, mode: mode, grid: make([]float32, W*H), rng: r, rough: 1}
 
 	// Pins (065db–06651), raw coordinates.
@@ -113,7 +120,7 @@ func (e *Engine) plasma(W, H int32, mode int, child *Node, r *rng.Rand, dims Dim
 		p.rough *= passDecay
 		extent /= 2
 	}
-	return p.output()
+	return p
 }
 
 func (p *plasmaDesc) at(x, y int32) float64 {
